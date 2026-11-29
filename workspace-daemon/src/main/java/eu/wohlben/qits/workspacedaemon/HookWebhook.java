@@ -93,11 +93,11 @@ import org.jboss.logging.Logger;
  * was stopping, by {@code AgentRuntime}'s yield or remove, which is {@code null} (qits-2809):
  * Claude Code fires {@code SessionEnd} on that stop's SIGTERM, and the platform ending a harness is
  * no person being waited for. The coarse {@code ENDED} state is the same either way. A kill frame
- * of such a command is not expected — the registry reports a stop it asked for as {@code TERMINATED},
- * which {@link AgentKillWatch} never reports — but should an OOM take it mid-stop, it reads the
- * same way. The stop is asked of {@link AgentRuntime#stoppedByDaemon}, which records it before the
- * SIGTERM and keeps it past the exit, so a hook that reaches this listener after the exit was seen
- * still finds it.
+ * of such a command is not expected — the registry reports a stop it asked for as {@code
+ * TERMINATED}, which {@link AgentKillWatch} never reports — but should an OOM take it mid-stop, it
+ * reads the same way. The stop is asked of {@link AgentRuntime#stoppedByDaemon}, which records it
+ * before the SIGTERM and keeps it past the exit, so a hook that reaches this listener after the
+ * exit was seen still finds it.
  *
  * <p>The hold path below takes a {@code Stop} only when the stored frame is {@code WAITING}
  * <em>and</em> carries {@code awaitingInput} {@code true} — a real {@code permission_prompt} or
