@@ -246,6 +246,14 @@ final class AgentRuntime implements AutoCloseable {
    */
   private final Map<String, AgentKillWatch.Owner> stopped = new ConcurrentHashMap<>();
 
+  /**
+   * The same commands as {@link #stopped}, for {@link #stoppedByDaemon} (qits-2809) — kept apart
+   * because the exit log takes its entry once at the exit, while the harness's {@code SessionEnd}
+   * hook may reach the webhook after that. Pruned of the commands the store has evicted whenever
+   * one is added, so it stays within the store's bound.
+   */
+  private final Set<String> daemonStops = ConcurrentHashMap.newKeySet();
+
   /** Which agent a command belongs to; filled before the spawn so an early hook finds it. */
   private final Map<String, String> commandAgents = new ConcurrentHashMap<>();
 
@@ -618,7 +626,7 @@ final class AgentRuntime implements AutoCloseable {
     if (running == null) {
       return false;
     }
-    stopped.put(running.id(), new AgentKillWatch.Owner(agentId, "yield"));
+    stopping(running.id(), new AgentKillWatch.Owner(agentId, "yield"));
     registry.terminate(running.id());
     return true;
   }
@@ -771,7 +779,7 @@ final class AgentRuntime implements AutoCloseable {
     if (agent != null) {
       Command running = running(agent);
       if (running != null) {
-        stopped.put(running.id(), new AgentKillWatch.Owner(agentId, "remove"));
+        stopping(running.id(), new AgentKillWatch.Owner(agentId, "remove"));
         registry.terminate(running.id());
       }
     }
@@ -812,6 +820,26 @@ final class AgentRuntime implements AutoCloseable {
         agent == null ? null : agent.commandId,
         agent != null ? agent.sessionId : stored.map(m -> m.getString("sessionId")).orElse(null),
         worktrees.status(agentId));
+  }
+
+  /**
+   * Records that this runtime is about to terminate {@code commandId} itself, before the SIGTERM,
+   * so the exit log and the harness's own {@code SessionEnd} hook both find it (qits-2809).
+   */
+  private void stopping(String commandId, AgentKillWatch.Owner owner) {
+    daemonStops.removeIf(id -> store.find(id).isEmpty());
+    daemonStops.add(commandId);
+    stopped.put(commandId, owner);
+  }
+
+  /**
+   * Whether this runtime itself terminated, or is terminating, {@code commandId} by a yield or a
+   * remove — what {@link HookWebhook} asks so such a command's {@code SessionEnd} carries no {@code
+   * awaitingInput} opinion (qits-2809). Unlike {@link #exitOwner} it forgets nothing: the hook and
+   * the exit race, and either may come first.
+   */
+  boolean stoppedByDaemon(String commandId) {
+    return commandId != null && daemonStops.contains(commandId);
   }
 
   /**

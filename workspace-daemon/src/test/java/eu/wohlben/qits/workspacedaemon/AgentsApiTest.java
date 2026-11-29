@@ -1856,6 +1856,7 @@ class AgentsApiTest {
   void theExitLogLearnsWhichAgentAHarnessRanForAndThatTheDaemonStoppedIt() throws Exception {
     String yielded = post("/agent-worktrees", start("agent-1")).body().getString("commandId");
     awaitRunning(yielded);
+    assertFalse(runtime.stoppedByDaemon(yielded), "nothing has stopped it yet");
     post("/agent-worktrees/agent-1/yield", new JsonObject());
     awaitStopped(yielded);
 
@@ -1864,6 +1865,9 @@ class AgentsApiTest {
         new AgentKillWatch.Owner("agent-1", null),
         runtime.exitOwner(yielded),
         "the stop is told once; the agent is still known");
+    assertTrue(
+        runtime.stoppedByDaemon(yielded),
+        "the webhook's view outlives the exit log's, for a SessionEnd heard late (qits-2809)");
 
     String removed =
         post("/agent-worktrees", start("agent-1")).body().getString("commandId");
@@ -1873,7 +1877,10 @@ class AgentsApiTest {
         new AgentKillWatch.Owner("agent-1", "remove"),
         runtime.exitOwner(removed),
         "known although the removal forgot the agent's commands");
+    assertTrue(runtime.stoppedByDaemon(removed));
     assertNull(runtime.exitOwner("not-an-agents"), "the sign-in terminal, say");
+    assertFalse(runtime.stoppedByDaemon("not-an-agents"));
+    assertFalse(runtime.stoppedByDaemon(null));
   }
 
   @Test

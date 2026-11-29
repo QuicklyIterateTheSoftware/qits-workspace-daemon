@@ -342,6 +342,73 @@ class HookWebhookTest {
     assertEquals(Boolean.TRUE, lastSent().awaitingInput());
   }
 
+  /**
+   * The daemon's own stops, as {@code AgentRuntime} records them: command id to {@code "yield"} or
+   * {@code "remove"} (qits-2809).
+   */
+  private final java.util.Map<String, String> daemonStops = new java.util.HashMap<>();
+
+  private final HookWebhook stopping =
+      new HookWebhook(
+          vertx,
+          13337,
+          sent::add,
+          (id, state) -> forwarded.add(id + "=" + state),
+          HookWebhook.DEFAULT_BACKGROUND_SHELL_GRACE,
+          HookWebhook.DEFAULT_BACKGROUND_WORK_GRACE,
+          daemonStops::containsKey);
+
+  @Test
+  void aSessionEndAfterTheDaemonsOwnYieldHasNoAwaitingInputOpinion() {
+    // The platform stopped the harness, so nobody is waiting on a person (qits-2809).
+    stopping.handle("SessionStart", payload("SessionStart"), "cmd-1");
+    daemonStops.put("cmd-1", "yield");
+    stopping.handle("SessionEnd", payload("SessionEnd"), "cmd-1");
+    assertEquals(AgentState.ENDED, lastSent().state());
+    assertEquals("SessionEnd", lastSent().hookEvent());
+    assertNull(lastSent().awaitingInput());
+    assertEquals("cmd-1=ENDED", forwarded.get(forwarded.size() - 1));
+  }
+
+  @Test
+  void aSessionEndAfterTheDaemonsOwnRemoveHasNoAwaitingInputOpinion() {
+    daemonStops.put("cmd-1", "remove");
+    stopping.handle("SessionEnd", payload("SessionEnd"), "cmd-1");
+    assertEquals(AgentState.ENDED, lastSent().state());
+    assertNull(lastSent().awaitingInput());
+  }
+
+  @Test
+  void aSessionEndOfAnotherCommandThanTheDaemonStoppedIsStillAwaitingInput() {
+    daemonStops.put("cmd-2", "yield");
+    stopping.handle("SessionEnd", payload("SessionEnd"), "cmd-1");
+    assertEquals(AgentState.ENDED, lastSent().state());
+    assertEquals(Boolean.TRUE, lastSent().awaitingInput());
+  }
+
+  @Test
+  void aStopWithNothingInFlightIsAwaitingInputEvenWhileTheDaemonStopsIt() {
+    // Only the session's end changes; a Stop keeps its own verdict (qits-2809).
+    daemonStops.put("cmd-1", "yield");
+    JsonObject body =
+        payload("Stop")
+            .put("background_tasks", new JsonArray())
+            .put("session_crons", new JsonArray());
+    stopping.handle("Stop", body, "cmd-1");
+    assertEquals(AgentState.IDLE, lastSent().state());
+    assertEquals(Boolean.TRUE, lastSent().awaitingInput());
+  }
+
+  @Test
+  void aKilledFrameForACommandTheDaemonWasStoppingHasNoAwaitingInputOpinion() {
+    stopping.handle("SessionStart", payload("SessionStart"), "cmd-1");
+    daemonStops.put("cmd-1", "yield");
+    stopping.killed("cmd-1", AgentEvent.KILLED, 137, "killed by SIGKILL");
+    assertEquals(AgentState.ENDED, lastSent().state());
+    assertEquals(AgentEvent.KILLED, lastSent().hookEvent());
+    assertNull(lastSent().awaitingInput());
+  }
+
   @Test
   void aKilledFrameIsAwaitingInput() {
     webhook.handle("SessionStart", payload("SessionStart"), "cmd-1");

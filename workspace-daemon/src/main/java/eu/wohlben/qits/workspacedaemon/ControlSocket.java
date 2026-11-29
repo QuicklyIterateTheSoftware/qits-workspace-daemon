@@ -519,7 +519,8 @@ public class ControlSocket {
             this::sendTagged,
             this::forwardActivity,
             backgroundShellGrace,
-            backgroundWorkGrace);
+            backgroundWorkGrace,
+            this::harnessStoppedByDaemon);
     hooks.start();
     // The reverse tunnel qits reaches WorkspaceApi through. Independent of provisioning for the
     // same reason the hook webhook is: it only needs the url and the port, and a stream requested
@@ -870,6 +871,17 @@ public class ControlSocket {
   private AgentKillWatch.Owner exitOwner(String commandId) {
     AgentRuntime runtime = agents;
     return runtime == null ? null : runtime.exitOwner(commandId);
+  }
+
+  /**
+   * Whether this daemon's own yield or remove is what stopped a harness command ({@link
+   * AgentRuntime#stoppedByDaemon}); asked by {@link HookWebhook} for a {@code SessionEnd} or a kill
+   * frame (qits-2809). The webhook is started before {@link #wireAgents} sets the runtime, so it is
+   * read at the hook, not at wiring; no runtime has stopped nothing.
+   */
+  private boolean harnessStoppedByDaemon(String commandId) {
+    AgentRuntime runtime = agents;
+    return runtime != null && runtime.stoppedByDaemon(commandId);
   }
 
   /**

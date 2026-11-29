@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import org.jboss.logging.Logger;
 
 /**
@@ -87,8 +88,16 @@ import org.jboss.logging.Logger;
  * false} — a notification this daemon does not recognise might still be one the user has to answer.
  * {@code UserPromptSubmit} is always {@code false} (a turn was just handed to the agent). {@code
  * SessionStart} is always {@code null} (nothing has happened yet to have an opinion about). {@code
- * SessionEnd}, and a {@link #killed} frame, are always {@code true} — there is no next turn to wait
- * out, so "blocked on the user" and "session over" coincide.
+ * SessionEnd}, and a {@link #killed} frame, are {@code true} — there is no next turn to wait out,
+ * so "blocked on the user" and "session over" coincide — except for a command this daemon itself
+ * was stopping, by {@code AgentRuntime}'s yield or remove, which is {@code null} (qits-2809):
+ * Claude Code fires {@code SessionEnd} on that stop's SIGTERM, and the platform ending a harness is
+ * no person being waited for. The coarse {@code ENDED} state is the same either way. A kill frame of
+ * such a command is not expected — the registry reports a stop it asked for as {@code TERMINATED},
+ * which {@link AgentKillWatch} never reports — but should an OOM take it mid-stop, it reads the
+ * same way. The stop is asked of {@link AgentRuntime#stoppedByDaemon}, which records it before the
+ * SIGTERM and keeps it past the exit, so a hook that reaches this listener after the exit was seen
+ * still finds it.
  *
  * <p>The hold path below takes a {@code Stop} only when the stored frame is {@code WAITING}
  * <em>and</em> carries {@code awaitingInput} {@code true} — a real {@code permission_prompt} or
@@ -156,6 +165,14 @@ final class HookWebhook {
   private final Duration backgroundShellGrace;
   private final Duration backgroundWorkGrace;
 
+  /**
+   * Whether this daemon itself is stopping a command's harness — {@code AgentRuntime}'s yield or
+   * remove ({@link AgentRuntime#stoppedByDaemon} in production): such a command's {@code
+   * SessionEnd}, and a {@link #killed} frame for it, carry {@code awaitingInput} {@code null}
+   * rather than {@code true} (qits-2809).
+   */
+  private final Predicate<String> stoppedByDaemon;
+
   /** Last activity per qits command id; replayed by {@link #reportCurrent()}, evicted on end. */
   private final Map<String, AgentActivity> lastByCommand = new ConcurrentHashMap<>();
 
@@ -204,12 +221,36 @@ final class HookWebhook {
       BiConsumer<String, String> activity,
       Duration backgroundShellGrace,
       Duration backgroundWorkGrace) {
+    this(
+        vertx,
+        port,
+        send,
+        activity,
+        backgroundShellGrace,
+        backgroundWorkGrace,
+        commandId -> false);
+  }
+
+  /**
+   * @param stoppedByDaemon whether this daemon is stopping a command's harness itself, by a yield
+   *     or a remove (qits-2809); asked when its {@code SessionEnd} or {@link #killed} frame goes
+   *     out
+   */
+  HookWebhook(
+      Vertx vertx,
+      int port,
+      Consumer<DaemonMessage> send,
+      BiConsumer<String, String> activity,
+      Duration backgroundShellGrace,
+      Duration backgroundWorkGrace,
+      Predicate<String> stoppedByDaemon) {
     this.vertx = vertx;
     this.port = port;
     this.send = send;
     this.activity = activity;
     this.backgroundShellGrace = backgroundShellGrace;
     this.backgroundWorkGrace = backgroundWorkGrace;
+    this.stoppedByDaemon = stoppedByDaemon;
   }
 
   void start() {
@@ -296,7 +337,7 @@ final class HookWebhook {
             System.currentTimeMillis(),
             null,
             null,
-            stop ? verdict.awaitingNow() : awaitingInput(hookEvent, body),
+            stop ? verdict.awaitingNow() : awaitingInput(hookEvent, body, commandId),
             null,
             backgroundWork(commandId));
     if (AgentState.ENDED.equals(state)) {
@@ -435,8 +476,9 @@ final class HookWebhook {
             System.currentTimeMillis(),
             exitCode,
             message,
-            // no next turn to wait out — see the class javadoc's awaitingInput table
-            Boolean.TRUE,
+            // no next turn to wait out, unless this daemon was stopping it itself (qits-2809) —
+            // see the class javadoc's awaitingInput table
+            endVerdict(commandId),
             null,
             // cleared above: whatever it left running died with it (qits-1601)
             backgroundWork(commandId));
@@ -520,15 +562,28 @@ final class HookWebhook {
    * ENDED} state and must not change, while this one reads the payload fields that state
    * collapses away.
    */
-  private Boolean awaitingInput(String hookEvent, JsonObject body) {
+  private Boolean awaitingInput(String hookEvent, JsonObject body, String commandId) {
     return switch (hookEvent) {
       case "Stop" -> stopVerdict(body).awaitingNow();
       case "Notification" -> awaitingInputForNotification(body);
       case "UserPromptSubmit" -> Boolean.FALSE;
-      case "SessionEnd" -> Boolean.TRUE;
+      case "SessionEnd" -> endVerdict(commandId);
       case "SessionStart" -> null; // nothing has happened yet to have an opinion about
       default -> null; // not reached: mapState already dropped every other event
     };
+  }
+
+  /**
+   * The {@code awaitingInput} of a session's end — a {@code SessionEnd} or a {@link #killed} frame:
+   * {@code true}, as there is no next turn to wait out, except for a command this daemon was
+   * stopping itself by a yield or a remove, which is {@code null} (qits-2809). Claude Code fires
+   * {@code SessionEnd} on the SIGTERM that stop sends, and {@code true} there read as "waiting for
+   * a person" when nobody was: the platform had stopped the harness. {@code null} rather than
+   * {@code false}, because the stop says nothing either way about whether the agent was blocked on
+   * the user before it.
+   */
+  private Boolean endVerdict(String commandId) {
+    return stoppedByDaemon.test(commandId) ? null : Boolean.TRUE;
   }
 
   /**
