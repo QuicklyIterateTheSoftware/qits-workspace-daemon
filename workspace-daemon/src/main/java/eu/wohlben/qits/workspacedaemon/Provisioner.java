@@ -212,15 +212,28 @@ public final class Provisioner {
     String rootUrl = rootUrl(gitBase, env);
     emit.accept(
         new DaemonLog("INFO", "self-cloning " + rootUrl + " into " + workspaceDir.getPath()));
-    List<String> cloneArgv = new ArrayList<>(List.of("git", "clone"));
-    cloneArgv.add(rootUrl);
-    cloneArgv.add(workspaceDir.getPath());
-    int cloneExit = runStreaming(cloneArgv, emit);
+    int cloneExit = runStreaming(cloneArgv(rootUrl, workspaceDir.getPath()), emit);
     if (cloneExit != 0) {
       return "git clone exited " + cloneExit + " (" + rootUrl + ")";
     }
     materializeSubmodules(gitBase, env, workspaceDir.getPath(), 0, emit);
     return null;
+  }
+
+  /**
+   * The base clone's command line. {@code --progress} because the daemon's git has no tty, and
+   * without one git reports nothing while a fetch runs (qits-3001): one fetch of qits-landing-app
+   * from qits-githost ran 27 minutes in total silence, so qits-workspaces could not tell a slow
+   * provision from a dead one. With it, the server's "Counting objects" and the client's
+   * "Receiving objects"/"Resolving deltas" arrive as {@link CommandChunk}s all through the fetch.
+   */
+  static List<String> cloneArgv(String url, String directory) {
+    return List.of("git", "clone", "--progress", url, directory);
+  }
+
+  /** One submodule's materialization, with {@code --progress} for the same reason as the clone. */
+  static List<String> submoduleUpdateArgv(String rel, String path) {
+    return List.of("git", "-C", rel, "submodule", "update", "--init", "--progress", "--", path);
   }
 
   /**
@@ -445,8 +458,7 @@ public final class Provisioner {
             emit);
       }
       int update =
-          runStreaming(
-              List.of("git", "-C", rel, "submodule", "update", "--init", "--", sub.path()), emit);
+          runStreaming(submoduleUpdateArgv(rel, sub.path()), emit);
       if (update != 0) {
         emit.accept(
             new DaemonLog(

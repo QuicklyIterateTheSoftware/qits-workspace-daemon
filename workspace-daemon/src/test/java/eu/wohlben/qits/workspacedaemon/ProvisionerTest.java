@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import eu.wohlben.qits.workspacedaemon.Provisioner.Env;
+import eu.wohlben.qits.workspacedaemon.protocol.CommandChunk;
 import eu.wohlben.qits.workspacedaemon.protocol.DaemonLog;
 import eu.wohlben.qits.workspacedaemon.protocol.DaemonMessage;
 import eu.wohlben.qits.workspacedaemon.protocol.ProvisionFailed;
@@ -393,6 +394,64 @@ class ProvisionerTest {
     } finally {
       exchange.close();
     }
+  }
+
+  /**
+   * qits-3001: the daemon's git has no tty, so without {@code --progress} a fetch reports nothing
+   * while it runs — one qits-landing-app fetch ran 27 minutes in silence, and qits-workspaces could
+   * not tell a slow provision from a dead one. The base clone and every submodule update must keep
+   * streaming progress chunks while their one fetch is in flight.
+   */
+  @Test
+  void theBaseCloneAndASubmoduleFetchStreamProgressWhileTheyRun(@TempDir Path tmp)
+      throws IOException, InterruptedException {
+    Path big = Files.createDirectories(tmp.resolve("big"));
+    git(big, "init", "--quiet", "--initial-branch=main");
+    for (int i = 0; i < 2000; i++) {
+      Files.writeString(big.resolve("f" + i), "content of file " + i + "\n".repeat(i % 7 + 1));
+    }
+    git(big, "add", ".");
+    git(big, "-c", "user.email=t@example.invalid", "-c", "user.name=T", "commit", "-qm", "big");
+    Path wrapper = Files.createDirectories(tmp.resolve("wrapper"));
+    git(wrapper, "init", "--quiet", "--initial-branch=main");
+    git(
+        wrapper,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        big.toUri().toString(),
+        "big");
+    git(wrapper, "-c", "user.email=t@example.invalid", "-c", "user.name=T", "commit", "-qm", "w");
+
+    List<DaemonMessage> cloned = new ArrayList<>();
+    Path base = tmp.resolve("base");
+    List<String> clone = Provisioner.cloneArgv(big.toUri().toString(), base.toString());
+    assertEquals(0, Provisioner.runStreaming(clone, cloned::add), cloned.toString());
+    assertTrue(progressChunks(cloned) > 0, "the clone streams progress: " + cloned);
+
+    Path checkout = tmp.resolve("checkout");
+    assertEquals(
+        0,
+        Provisioner.runStreaming(
+            Provisioner.cloneArgv(wrapper.toUri().toString(), checkout.toString()), ignored -> {}));
+    // A file:// submodule is refused by git's default protocol.file.allow, and the submodule's own
+    // clone reads only command-line config, not the superproject's. This test's stand-in for
+    // qits-githost needs it; production's https does not.
+    List<String> update = new ArrayList<>(List.of("git", "-c", "protocol.file.allow=always"));
+    List<String> production = Provisioner.submoduleUpdateArgv(checkout.toString(), "big");
+    update.addAll(production.subList(1, production.size()));
+    List<DaemonMessage> updated = new ArrayList<>();
+    assertEquals(0, Provisioner.runStreaming(update, updated::add), updated.toString());
+    assertTrue(progressChunks(updated) > 0, "the submodule fetch streams progress: " + updated);
+  }
+
+  private static long progressChunks(List<DaemonMessage> messages) {
+    return messages.stream()
+        .filter(
+            m -> m instanceof CommandChunk chunk && chunk.text().matches("(?s).*(objects|deltas).*"))
+        .count();
   }
 
   @Test
