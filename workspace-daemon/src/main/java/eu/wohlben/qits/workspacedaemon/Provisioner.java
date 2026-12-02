@@ -206,6 +206,8 @@ public final class Provisioner {
       if (!alignExistingCheckoutOrigin(workspaceDir, gitBase, env, emit)) {
         return "could not align the existing checkout with its project-scoped origin";
       }
+      // A boot that died between the clone and this step left the filter behind.
+      capture(completeFetchesArgv(workspaceDir.getPath()));
       materializeSubmodules(gitBase, env, workspaceDir.getPath(), 0, emit);
       return null;
     }
@@ -216,6 +218,7 @@ public final class Provisioner {
     if (cloneExit != 0) {
       return "git clone exited " + cloneExit + " (" + rootUrl + ")";
     }
+    capture(completeFetchesArgv(workspaceDir.getPath()));
     materializeSubmodules(gitBase, env, workspaceDir.getPath(), 0, emit);
     return null;
   }
@@ -226,14 +229,56 @@ public final class Provisioner {
    * from qits-githost ran 27 minutes in total silence, so qits-workspaces could not tell a slow
    * provision from a dead one. With it, the server's "Counting objects" and the client's
    * "Receiving objects"/"Resolving deltas" arrive as {@link CommandChunk}s all through the fetch.
+   *
+   * <p>{@code --filter=blob:none} (qits-3009): a partial clone. It fetches every commit and tree but
+   * only the blobs the checkout needs, fetched by id as the checkout runs. qits-landing-app's full
+   * history is 1.26 GiB from qits-githost, its commits and trees 5 MB, and its checkout 167 MB. A
+   * git host that does not advertise {@code filter} is not an error: git warns "filtering not
+   * recognized by server, ignoring" and clones everything, as before.
    */
   static List<String> cloneArgv(String url, String directory) {
-    return List.of("git", "clone", "--progress", url, directory);
+    return List.of("git", "clone", "--progress", PARTIAL_CLONE_FILTER, url, directory);
   }
 
-  /** One submodule's materialization, with {@code --progress} for the same reason as the clone. */
+  /**
+   * One submodule's materialization, with {@code --progress} for the same reason as the clone, and
+   * as a partial clone for the same reason too.
+   */
   static List<String> submoduleUpdateArgv(String rel, String path) {
-    return List.of("git", "-C", rel, "submodule", "update", "--init", "--progress", "--", path);
+    return List.of(
+        "git",
+        "-C",
+        rel,
+        "submodule",
+        "update",
+        "--init",
+        "--progress",
+        PARTIAL_CLONE_FILTER,
+        "--",
+        path);
+  }
+
+  /** The filter every clone the provisioner makes takes; see {@link #cloneArgv}. */
+  static final String PARTIAL_CLONE_FILTER = "--filter=blob:none";
+
+  /**
+   * Makes every later fetch of {@code repository} a complete one again, keeping the history the
+   * partial clone left out fetchable on demand (qits-3009).
+   *
+   * <p>A partial clone records its filter as {@code remote.origin.partialclonefilter}, and every
+   * later {@code git fetch} applies it. A fetched branch would then arrive without its blobs, and
+   * the first <em>local</em> command to need them, such as {@link AgentWorktrees}' {@code worktree
+   * add}, would fetch them from the git host. Local calls deliberately carry no credential
+   * (qits-1152, see {@link GitExec}), so that fetch would fail. With the filter removed, a fetch
+   * brings a new commit's blobs as it always did. Only history from before the clone stays remote:
+   * {@code remote.origin.promisor} remains, so an agent's {@code log -p} or {@code blame} still
+   * fetches what it needs, with the agent's own credential.
+   *
+   * <p>Exit 5 ("no such key") is the normal answer from a git host that ignored the filter.
+   */
+  static List<String> completeFetchesArgv(String repository) {
+    return List.of(
+        "git", "-C", repository, "config", "--unset-all", "remote.origin.partialclonefilter");
   }
 
   /**
@@ -472,6 +517,7 @@ public final class Provisioner {
                     + ")"));
         continue;
       }
+      capture(completeFetchesArgv(childRel(rel, sub.path())));
       present.add(sub);
     }
     for (Submodule sub : present) {

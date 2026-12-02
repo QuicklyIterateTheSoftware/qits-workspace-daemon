@@ -447,6 +447,114 @@ class ProvisionerTest {
     assertTrue(progressChunks(updated) > 0, "the submodule fetch streams progress: " + updated);
   }
 
+  /**
+   * qits-3009: the base clone and every submodule are partial clones ({@code blob:none}), so history
+   * the checkout does not need stays on the git host. Once the filter is cleared, a later fetch is
+   * complete again: an agent worktree on a freshly fetched branch checks out with no fetch of its
+   * own, which matters because the daemon's local git calls carry no credential. History from
+   * before the clone is still fetched on demand.
+   */
+  @Test
+  void clonesArePartialAndLaterFetchesAreComplete(@TempDir Path tmp)
+      throws IOException, InterruptedException {
+    Path origin = Files.createDirectories(tmp.resolve("origin"));
+    git(origin, "init", "--quiet", "--initial-branch=main");
+    git(origin, "config", "uploadpack.allowFilter", "true");
+    git(origin, "config", "uploadpack.allowAnySHA1InWant", "true");
+    Files.writeString(origin.resolve("baseline.txt"), "first baseline\n");
+    commitAll(origin, "first");
+    Files.writeString(origin.resolve("baseline.txt"), "second baseline\n");
+    commitAll(origin, "second");
+
+    Path base = tmp.resolve("base");
+    assertEquals(
+        0,
+        Provisioner.runStreaming(
+            Provisioner.cloneArgv(origin.toUri().toString(), base.toString()), ignored -> {}));
+    assertEquals("true", git(base, "config", "remote.origin.promisor").trim());
+    assertTrue(missingObjects(base) > 0, "the first baseline stayed on the host");
+    assertEquals("second baseline\n", Files.readString(base.resolve("baseline.txt")));
+
+    assertEquals(
+        0, Provisioner.runStreaming(Provisioner.completeFetchesArgv(base.toString()), i -> {}));
+    assertTrue(
+        git(base, "config", "--list").lines().noneMatch(l -> l.contains("partialclonefilter")),
+        "later fetches carry no filter");
+
+    // A branch fetched after the clone arrives whole: with the origin gone, a worktree on it
+    // still checks out, so nothing needed a fetch the daemon's credential-less call could not do.
+    git(origin, "switch", "--quiet", "-c", "ticket/qits-1");
+    Files.writeString(origin.resolve("new.txt"), "new on the branch\n");
+    commitAll(origin, "branch");
+    git(base, "fetch", "--quiet", "origin");
+    Path away = Files.move(origin, tmp.resolve("away"));
+    Path worktree = tmp.resolve("worktree");
+    git(base, "worktree", "add", "--quiet", worktree.toString(), "origin/ticket/qits-1");
+    assertEquals("new on the branch\n", Files.readString(worktree.resolve("new.txt")));
+
+    // History from before the clone: fetched on demand from the promisor remote.
+    Files.move(away, origin);
+    assertEquals("first baseline\n", git(base, "show", "main~1:baseline.txt"));
+  }
+
+  /** The submodule update is partial too, and its filter is cleared the same way. */
+  @Test
+  void aSubmoduleIsAPartialCloneWhoseFilterIsCleared(@TempDir Path tmp)
+      throws IOException, InterruptedException {
+    Path lib = Files.createDirectories(tmp.resolve("lib"));
+    git(lib, "init", "--quiet", "--initial-branch=main");
+    git(lib, "config", "uploadpack.allowFilter", "true");
+    Files.writeString(lib.resolve("a.txt"), "one\n");
+    commitAll(lib, "one");
+    Files.writeString(lib.resolve("a.txt"), "two\n");
+    commitAll(lib, "two");
+    Path wrapper = Files.createDirectories(tmp.resolve("wrapper"));
+    git(wrapper, "init", "--quiet", "--initial-branch=main");
+    git(
+        wrapper,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        lib.toUri().toString(),
+        "lib");
+    commitAll(wrapper, "w");
+    Path checkout = tmp.resolve("checkout");
+    assertEquals(
+        0,
+        Provisioner.runStreaming(
+            Provisioner.cloneArgv(wrapper.toUri().toString(), checkout.toString()), i -> {}));
+
+    List<String> update = new ArrayList<>(List.of("git", "-c", "protocol.file.allow=always"));
+    List<String> production = Provisioner.submoduleUpdateArgv(checkout.toString(), "lib");
+    update.addAll(production.subList(1, production.size()));
+    List<DaemonMessage> out = new ArrayList<>();
+    assertEquals(0, Provisioner.runStreaming(update, out::add), out.toString());
+
+    Path sub = checkout.resolve("lib");
+    assertEquals("blob:none", git(sub, "config", "remote.origin.partialclonefilter").trim());
+    assertTrue(missingObjects(sub) > 0, "the submodule's older blob stayed on the host");
+    assertEquals(
+        0, Provisioner.runStreaming(Provisioner.completeFetchesArgv(sub.toString()), i -> {}));
+    assertTrue(
+        git(sub, "config", "--list").lines().noneMatch(l -> l.contains("partialclonefilter")));
+    assertEquals("true", git(sub, "config", "remote.origin.promisor").trim());
+  }
+
+  private static void commitAll(Path repo, String message)
+      throws IOException, InterruptedException {
+    git(repo, "add", "-A");
+    git(repo, "-c", "user.email=t@example.invalid", "-c", "user.name=T", "commit", "-qm", message);
+  }
+
+  private static long missingObjects(Path repo) throws IOException, InterruptedException {
+    return git(repo, "rev-list", "--objects", "--all", "--missing=print")
+        .lines()
+        .filter(line -> line.startsWith("?"))
+        .count();
+  }
+
   private static long progressChunks(List<DaemonMessage> messages) {
     return messages.stream()
         .filter(
