@@ -21,6 +21,14 @@ import java.util.stream.Stream;
  * presence in a repository's own config ({@code --local}, {@code --worktree}) means somebody wrote
  * them: the daemon then fetches and pushes nothing in that repository and says so.
  *
+ * <p>A promisor remote other than origin is denied too (qits-3014). Workspace clones are partial
+ * (qits-3009), so a credentialed fetch or push that meets a missing object fetches it lazily, and
+ * git asks every promisor remote: one marked by {@code remote.<name>.promisor} or {@code
+ * remote.<name>.partialclonefilter}, and the one {@code extensions.partialclone} names. The
+ * provisioner's clone makes origin the only one; a second would be handed the credential. A second
+ * remote that is no promisor is allowed: the daemon's fetches and pushes name origin and never
+ * reach it.
+ *
  * <p>The global config ({@code GIT_CONFIG_GLOBAL}, root-owned in the image) and the system config
  * are trusted; {@link GitExec} points the global one at {@code /dev/null} when it is unset.
  */
@@ -67,7 +75,8 @@ final class GitConfigGuard {
   static List<String> violations(Path repository, Collection<String> acceptedOrigins) {
     List<String> found = new ArrayList<>();
     for (String scope : List.of("--local", "--worktree")) {
-      GitExec.Out listed = GitExec.git(repository, "config", scope, "--includes", "--list");
+      GitExec.Out listed =
+          GitExec.git(repository, "config", scope, "--includes", "--null", "--list");
       if (listed.ok()) {
         check(listed.stdout(), acceptedOrigins, found);
       }
@@ -90,7 +99,8 @@ final class GitConfigGuard {
                           || f.getFileName().toString().equals("config.worktree"))
               .toList()) {
         GitExec.Out listed =
-            GitExec.git(gitDir, "config", "--file", file.toString(), "--includes", "--list");
+            GitExec.git(
+                gitDir, "config", "--file", file.toString(), "--includes", "--null", "--list");
         List<String> here = new ArrayList<>();
         check(listed.stdout(), null, here);
         here.forEach(v -> found.add(gitDir.relativize(file) + ": " + v));
@@ -103,14 +113,18 @@ final class GitConfigGuard {
 
   private static void check(
       String list, Collection<String> acceptedOrigins, List<String> found) {
-    for (String line : list.split("\n")) {
-      int eq = line.indexOf('=');
-      if (eq <= 0) {
+    // `--null`: each entry ends in NUL and its key ends in a newline, so a value spanning lines
+    // cannot pass for keys of its own. A valueless key (a bare `promisor` line, which git reads as
+    // true) has no newline; the plain listing printed it with no `=`, which skipped it (qits-3014).
+    for (String entry : list.split("\0")) {
+      int nl = entry.indexOf('\n');
+      String listed = nl < 0 ? entry : entry.substring(0, nl);
+      if (listed.isBlank()) {
         continue;
       }
-      String key = line.substring(0, eq).toLowerCase(Locale.ROOT);
-      String value = line.substring(eq + 1);
-      if (denied(key, value)) {
+      String key = listed.toLowerCase(Locale.ROOT);
+      String value = nl < 0 ? "" : entry.substring(nl + 1);
+      if (denied(key, value) || foreignPromisor(listed, value)) {
         found.add(key);
       } else if (acceptedOrigins != null
           && key.equals("remote.origin.url")
@@ -129,5 +143,28 @@ final class GitConfigGuard {
     }
     // A submodule update command runs on `submodule update`, which the base clone's boot runs.
     return key.startsWith("submodule.") && key.endsWith(".update") && value.startsWith("!");
+  }
+
+  /** The remote every clone of the daemon's is made from, and the only promisor it may have. */
+  private static final String ORIGIN = "origin";
+
+  /**
+   * Whether {@code key}, as git lists it, makes a remote other than origin a promisor (qits-3014).
+   * git lower-cases a key's section and variable but keeps its subsection, and remote names are
+   * case-sensitive: {@code remote.ORIGIN.promisor} is another remote's, and {@code
+   * extensions.partialclone=ORIGIN} names it.
+   */
+  static boolean foreignPromisor(String key, String value) {
+    if (key.equalsIgnoreCase("extensions.partialclone")) {
+      return !value.equals(ORIGIN);
+    }
+    int first = key.indexOf('.');
+    int last = key.lastIndexOf('.');
+    if (last <= first || !key.substring(0, first).equalsIgnoreCase("remote")) {
+      return false;
+    }
+    String variable = key.substring(last + 1).toLowerCase(Locale.ROOT);
+    return (variable.equals("promisor") || variable.equals("partialclonefilter"))
+        && !key.substring(first + 1, last).equals(ORIGIN);
   }
 }

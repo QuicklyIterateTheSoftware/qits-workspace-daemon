@@ -256,6 +256,27 @@ class OriginSyncTest {
   }
 
   @Test
+  void aPromisorRemoteOtherThanOriginStopsThePushAndTheFetch() throws Exception {
+    committedOnBranch();
+    Path elsewhere = tmp.resolve("elsewhere.git");
+    git(tmp, "init", "--quiet", "--bare", elsewhere.toString());
+    Path child = estate.base().resolve(CHILD);
+    // qits-3014: a lazy fetch of a missing object would go to it, with the credential.
+    git(child, "config", "remote.elsewhere.url", elsewhere.toString());
+    git(child, "config", "remote.elsewhere.promisor", "true");
+
+    assertTrue(sync.pushCycle().isEmpty());
+    assertEquals(1, sync.fetchAll(), "nor fetched with the workspace's credential");
+
+    git(child, "config", "--unset", "remote.elsewhere.promisor");
+    git(child, "config", "extensions.partialclone", "elsewhere");
+    assertTrue(sync.pushCycle().isEmpty());
+
+    git(child, "config", "--unset", "extensions.partialclone");
+    assertEquals(1, sync.pushCycle().size(), "a second remote that is no promisor is allowed");
+  }
+
+  @Test
   void aPrePushHookPlantedInTheSharedRepositoryNeverRunsWithTheAgentsCredential() throws Exception {
     committedOnBranch();
     Path ran = tmp.resolve("ran");

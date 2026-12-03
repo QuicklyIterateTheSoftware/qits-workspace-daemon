@@ -480,6 +480,10 @@ class ProvisionerTest {
     assertTrue(
         git(base, "config", "--list").lines().noneMatch(l -> l.contains("partialclonefilter")),
         "later fetches carry no filter");
+    assertEquals(
+        List.of(),
+        GitConfigGuard.violations(base, origin.toUri().toString()),
+        "origin as the partial clone's promisor passes the guard (qits-3014)");
 
     // A branch fetched after the clone arrives whole: with the origin gone, a worktree on it
     // still checks out, so nothing needed a fetch the daemon's credential-less call could not do.
@@ -540,6 +544,10 @@ class ProvisionerTest {
     assertTrue(
         git(sub, "config", "--list").lines().noneMatch(l -> l.contains("partialclonefilter")));
     assertEquals("true", git(sub, "config", "remote.origin.promisor").trim());
+    assertEquals(
+        List.of(),
+        GitConfigGuard.violationsUnder(checkout.resolve(".git")),
+        "the submodule's partial clone passes the boot guard too (qits-3014)");
   }
 
   private static void commitAll(Path repo, String message)
