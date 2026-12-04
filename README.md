@@ -282,6 +282,7 @@ Three different services, on three hosts on `qits-net`. Every address follows
 |---|---|---|---|
 | the control socket | `/workspaces/daemon/{workspaceId}` | qits-workspaces | `qits.workspace-daemon.url`, injected — the whole url, dialled verbatim |
 | the self-clone origin | `/git/{projectId}/{repoName}` (or `/git/{repoId}` with the scope absent) | qits-githost | `qits.workspace-daemon.git-base-url`, injected — **no fallback** |
+| agent pushes, when not to the origin (qits-3148) | the origin path under the push base | qits-githost (Go, while `githost-go-writes` is on) | `qits.workspace-daemon.git-push-url`, injected — unset pushes to the origin |
 | MCP `qits` | `/mcp` | qits-platform-access-mcp-service | `qits.platform-mcp.url` only; unset ⇒ `WorkspaceMcpServers` omits it rather than failing the launch (qits-630). The only platform MCP server since qits-1174. |
 | MCP `browser` | stdio, in the container | the image's `qits-browser-mcp` (Playwright MCP on the base's Chromium) | always attached to Claude launches, every tool pre-approved; Kimi takes none (its ACP session carries url servers only) |
 

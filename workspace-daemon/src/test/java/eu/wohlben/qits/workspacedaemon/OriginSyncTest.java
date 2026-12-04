@@ -79,6 +79,27 @@ class OriginSyncTest {
   }
 
   @Test
+  void withAPushBaseTheBranchGoesThereAndTheCloneBaseStaysUntouched() throws Exception {
+    // qits-3148: the push url is set on the push's command line, never in the shared config.
+    Path pushBase = Files.createDirectories(tmp.resolve("push"));
+    Path pushChild = pushBase.resolve("child.git");
+    git(tmp, "clone", "--quiet", "--bare", estate.childOrigin().toString(), pushChild.toString());
+    sync.pushBase(PushBase.of(tmp.toString(), pushBase.toString()));
+    Path child = child();
+    git(child, "switch", "--quiet", "-c", BRANCH + "-fix");
+    git(child, "commit", "--quiet", "--allow-empty", "-m", "fix");
+    String head = line(child, "rev-parse", "HEAD");
+
+    List<AgentBranchPushed> pushed = sync.pushCycle();
+
+    assertEquals(List.of(new AgentBranchPushed("agent-1", "child", BRANCH + "-fix", head)), pushed);
+    assertEquals(head, line(pushChild, "rev-parse", BRANCH + "-fix"));
+    assertEquals("", git(estate.childOrigin(), "branch", "--list", BRANCH + "-fix"));
+    assertFalse(
+        git(child, "config", "--list").contains("pushurl"), "nothing written to the config");
+  }
+
+  @Test
   void theWrapperBranchIsReportedUnderTheWrappersName() throws Exception {
     Path wrapper = worktrees.ensure("agent-1", BRANCH);
     git(wrapper, "commit", "--quiet", "--allow-empty", "-m", "docs");

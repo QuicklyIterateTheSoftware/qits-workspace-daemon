@@ -88,6 +88,9 @@ final class AgentConfigCheckout implements AutoCloseable {
 
   private final Path root;
   private final String gitBase;
+
+  /** Where pushes go when not to {@link #gitBase} (qits-3148). */
+  private final PushBase pushBase;
   private final Consumer<DaemonMessage> emit;
   private final Map<String, Remembered> remembered = new ConcurrentHashMap<>();
   private final Map<String, Object> locks = new ConcurrentHashMap<>();
@@ -108,9 +111,19 @@ final class AgentConfigCheckout implements AutoCloseable {
    * @param emit where a push is reported ({@link AgentBranchPushed})
    */
   AgentConfigCheckout(Path root, String gitBase, Consumer<DaemonMessage> emit) {
+    this(root, gitBase, "", emit);
+  }
+
+  /**
+   * The same, pushing to {@code pushBase} ({@code qits.workspace-daemon.git-push-url}) when it is
+   * set and differs from {@code gitBase} (qits-3148, {@link PushBase}); clones stay on {@code
+   * gitBase}.
+   */
+  AgentConfigCheckout(Path root, String gitBase, String pushBase, Consumer<DaemonMessage> emit) {
     this.root = root;
     this.gitBase =
         gitBase == null || gitBase.isBlank() ? "" : Provisioner.trimTrailingSlash(gitBase.trim());
+    this.pushBase = PushBase.of(this.gitBase, pushBase);
     this.emit = emit;
   }
 
@@ -323,15 +336,11 @@ final class AgentConfigCheckout implements AutoCloseable {
       return;
     }
     String ref = "refs/heads/" + agent.branch();
+    List<String> argv = new ArrayList<>(List.of("--git-dir=" + git));
+    argv.addAll(pushBase.options(url(agent.config())));
+    argv.addAll(List.of("push", "--quiet", "origin", ref + ":" + ref));
     GitExec.Out pushed =
-        GitExec.network(
-            agentDir(agentId),
-            agent.credential(),
-            "--git-dir=" + git,
-            "push",
-            "--quiet",
-            "origin",
-            ref + ":" + ref);
+        GitExec.network(agentDir(agentId), agent.credential(), argv.toArray(String[]::new));
     if (!pushed.ok()) {
       LOG.infof("agent %s: pushing %s failed: %s", agentId, REPOSITORY, pushed.message());
       return;

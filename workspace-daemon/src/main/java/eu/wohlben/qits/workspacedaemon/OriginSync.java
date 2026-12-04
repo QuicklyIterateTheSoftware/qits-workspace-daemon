@@ -150,6 +150,14 @@ final class OriginSync {
    */
   volatile Duration gitTimeout = GitExec.TIMEOUT;
 
+  /** Where pushes go when not to the clone base (qits-3148); set before {@link #start}. */
+  private volatile PushBase pushBase = PushBase.NONE;
+
+  /** Push to {@code base} rather than to each origin's own url ({@link PushBase}). */
+  void pushBase(PushBase base) {
+    this.pushBase = base == null ? PushBase.NONE : base;
+  }
+
   private final AtomicBoolean fetchPending = new AtomicBoolean();
   private final AtomicBoolean pushPending = new AtomicBoolean();
 
@@ -453,7 +461,7 @@ final class OriginSync {
       return null;
     }
     cleared("push:" + target.where());
-    Pushed result = push(target.dir(), Map.of(AGENT_CREDENTIAL, token), branch);
+    Pushed result = push(target.dir(), target.originUrl(), Map.of(AGENT_CREDENTIAL, token), branch);
     if (closed) {
       // Interrupted by close(): nothing to learn from it, and nothing to warn about.
       return null;
@@ -705,12 +713,20 @@ final class OriginSync {
 
   /** Push one branch with retry. Package-private so a test can drive the classification. */
   Pushed push(Path repository, Map<String, String> credential, String branch) {
+    return push(repository, null, credential, branch);
+  }
+
+  /** The same, to the push base when one is set and {@code originUrl} lies under the clone base. */
+  Pushed push(Path repository, String originUrl, Map<String, String> credential, String branch) {
     long backoff = backoffInitialMs;
     String refspec = "refs/heads/" + branch + ":refs/heads/" + branch;
+    List<String> argv = new ArrayList<>(pushBase.options(originUrl));
+    argv.addAll(List.of("push", "origin", refspec));
+    String[] args = argv.toArray(String[]::new);
     String message = "not attempted: the origin sync is closing";
     for (int attempt = 1; attempt <= maxAttempts && !closed; attempt++) {
       GitExec.Out result =
-          GitExec.network(repository, credential, gitTimeout, "push", "origin", refspec);
+          GitExec.network(repository, credential, gitTimeout, args);
       if (result.ok()) {
         return new Pushed(PushOutcome.PUSHED, "");
       }
