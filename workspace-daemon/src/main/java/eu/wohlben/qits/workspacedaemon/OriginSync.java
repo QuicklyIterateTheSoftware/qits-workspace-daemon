@@ -716,11 +716,11 @@ final class OriginSync {
     return push(repository, null, credential, branch);
   }
 
-  /** The same, to the push base when one is set and {@code originUrl} lies under the clone base. */
+  /** The same, to the push base when one is set ({@link PushBase#options}); origin otherwise. */
   Pushed push(Path repository, String originUrl, Map<String, String> credential, String branch) {
     long backoff = backoffInitialMs;
     String refspec = "refs/heads/" + branch + ":refs/heads/" + branch;
-    List<String> argv = new ArrayList<>(pushBase.options(originUrl));
+    List<String> argv = new ArrayList<>(pushBase.options());
     argv.addAll(List.of("push", "origin", refspec));
     String[] args = argv.toArray(String[]::new);
     String message = "not attempted: the origin sync is closing";

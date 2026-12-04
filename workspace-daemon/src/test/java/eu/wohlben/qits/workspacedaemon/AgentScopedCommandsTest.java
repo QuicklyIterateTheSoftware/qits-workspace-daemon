@@ -95,6 +95,23 @@ class AgentScopedCommandsTest {
     assertNull(env.get("http_proxy"));
   }
 
+  /** qits-3148: an agent's own git push follows the push base, through its environment. */
+  @Test
+  void theHarnessCarriesThePushRuleAfterTheAgentsOwnGitConfigPairs() {
+    AgentScopedCommands.processEnv = name -> null;
+    AgentScopedCommands scoped =
+        scoped(Map.of("GIT_CONFIG_COUNT", "1", "GIT_CONFIG_KEY_0", "a.b", "GIT_CONFIG_VALUE_0", "c"))
+            .pushBase(() -> PushBase.of("https://githost.example/git", "https://go.example/git"));
+
+    Map<String, String> env = scoped.environmentFor(Map.of());
+
+    assertEquals("2", env.get("GIT_CONFIG_COUNT"));
+    assertEquals("a.b", env.get("GIT_CONFIG_KEY_0"));
+    assertEquals("url.https://go.example/git/.pushInsteadOf", env.get("GIT_CONFIG_KEY_1"));
+    assertEquals("https://githost.example/git/", env.get("GIT_CONFIG_VALUE_1"));
+    assertNull(scoped(Map.of()).environmentFor(Map.of()).get("GIT_CONFIG_COUNT"), "none by default");
+  }
+
   @Test
   void theHarnessRunsInTheAgentsWorktreeQuotedAgainstTheShell() {
     String script =

@@ -145,9 +145,9 @@ public class ControlSocket {
   @ConfigProperty(name = "qits.workspace-daemon.git-base-url")
   Optional<String> gitBaseUrlConfig;
 
-  // Where agent pushes go when not to the clone base (qits-3148): injected by qits-workspaces while
-  // the githost-go-writes toggle is on at the container's creation. Unset ⇒ pushes go to origin, as
-  // before. Remove with qits-3168.
+  // Where pushes go (qits-3148): qits-workspaces sets it at every container creation from the
+  // githost-go-writes toggle. Unset or equal to the clone base ⇒ pushes go to origin, as before.
+  // Remove with qits-3168.
   @ConfigProperty(name = "qits.workspace-daemon.git-push-url")
   Optional<String> gitPushUrlConfig;
 
@@ -820,6 +820,8 @@ public class ControlSocket {
                 plugins.install(pluginId);
               }
             });
+    // Agents push with their own git too: their harness gets the same push rule (qits-3148).
+    runtime.pushBase(PushBase.of(gitBaseUrlConfig.orElse(""), gitPushUrlConfig.orElse("")));
     agents = runtime;
     // The sign-in terminal is nobody's agent: a launch service of the workspace's own serves it.
     AgentLaunchService workspaceLaunch =

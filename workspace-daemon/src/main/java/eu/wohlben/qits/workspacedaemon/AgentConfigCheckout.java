@@ -337,7 +337,7 @@ final class AgentConfigCheckout implements AutoCloseable {
     }
     String ref = "refs/heads/" + agent.branch();
     List<String> argv = new ArrayList<>(List.of("--git-dir=" + git));
-    argv.addAll(pushBase.options(url(agent.config())));
+    argv.addAll(pushBase.options());
     argv.addAll(List.of("push", "--quiet", "origin", ref + ":" + ref));
     GitExec.Out pushed =
         GitExec.network(agentDir(agentId), agent.credential(), argv.toArray(String[]::new));
