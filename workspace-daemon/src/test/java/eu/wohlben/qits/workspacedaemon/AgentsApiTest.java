@@ -238,6 +238,7 @@ class AgentsApiTest {
         printf 'agent=%s work=%s\\n' "$QITS_AGENT_ID" "$QITS_WORK_ID" >> "$QITS_FAKE_LOG.identity"
         printf 'api=%s config=%s\\n' "${QITS_WORKSPACE_DAEMON_API_TOKEN-unset}" \\
           "${QITS_WORKSPACE_DAEMON_AGENT_CONFIGURATION-unset}" >> "$QITS_FAKE_LOG.secrets"
+        env | grep '^QITS_MCP_HEADER_' >> "$QITS_FAKE_LOG.mcpheaders"
         # A real TUI puts its PTY in raw mode, which is what lets a bare ESC (qits-1667's
         # interrupt) reach it without a terminating newline. `cat` in the default cooked mode
         # would hold such a byte in the line discipline's buffer forever, so the interrupt tests
@@ -1932,7 +1933,20 @@ class AgentsApiTest {
     // Blanked, not merely absent here: the commands layer can only lay values over the daemon's
     // environment, so the daemon's API token and agent configuration become empty strings.
     awaitContains(fakeLog.resolveSibling("harness.secrets"), "api= config=");
-    awaitContains(fakeLog.resolveSibling("harness.args"), "Bearer agent-token");
+    // The MCP bearer never sits on the command line (qits-3028): the --mcp-config names it as
+    // ${QITS_MCP_HEADER_<n>}, and the harness environment carries the agent's token under that name.
+    awaitContains(fakeLog.resolveSibling("harness.args"), "${QITS_MCP_HEADER_");
+    awaitContains(fakeLog.resolveSibling("harness.mcpheaders"), "=Bearer agent-token");
+    String args = Files.readString(fakeLog.resolveSibling("harness.args"));
+    assertFalse(args.contains("agent-token"), "the token is never on the command line: " + args);
+    String name =
+        Files.readString(fakeLog.resolveSibling("harness.mcpheaders"))
+            .lines()
+            .filter(line -> line.endsWith("=Bearer agent-token"))
+            .map(line -> line.substring(0, line.indexOf('=')))
+            .findFirst()
+            .orElseThrow();
+    assertTrue(args.contains("${" + name + "}"), "the MCP config references " + name + ": " + args);
   }
 
   @Test
