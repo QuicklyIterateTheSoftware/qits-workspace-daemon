@@ -49,9 +49,6 @@ final class AgentScopedCommands implements AgentCommands {
   private final BiConsumer<String, Command> launched;
   private final BiPredicate<String, String> typed;
 
-  /** Where the agent's own pushes go (qits-3148, {@link PushBase}); none until set. */
-  private volatile Supplier<PushBase> pushBase = () -> PushBase.NONE;
-
   /** Types turns straight into the delegate; for tests that type nothing. */
   AgentScopedCommands(
       AgentCommands delegate,
@@ -95,15 +92,6 @@ final class AgentScopedCommands implements AgentCommands {
     this.typed = typed;
   }
 
-  /**
-   * Put the push base's {@code pushInsteadOf} into every harness environment, so an agent's own
-   * {@code git push} goes where the daemon's pushes go (qits-3148). Remove with qits-3168.
-   */
-  AgentScopedCommands pushBase(Supplier<PushBase> base) {
-    this.pushBase = base == null ? () -> PushBase.NONE : base;
-    return this;
-  }
-
   /** The script, run from the agent's wrapper worktree. Package-private for the test. */
   String inWorkingDirectory(String script) {
     return "cd -- " + quote(workingDirectory.toString()) + " || exit 1\n" + script;
@@ -119,9 +107,8 @@ final class AgentScopedCommands implements AgentCommands {
 
   /**
    * The harness's environment: every workspace secret blanked, then the agent's own environment,
-   * then the launch's (the library's {@code HOME} still wins) — then the egress proxy
-   * variables rewritten to carry the agent's own token, and, last, the push base's {@code
-   * pushInsteadOf} as one more {@code GIT_CONFIG_*} pair ({@link PushBase#environment}).
+   * then the launch's (the library's {@code HOME} still wins) — and, last, the egress proxy
+   * variables rewritten to carry the agent's own token.
    *
    * <p>The commands layer lays this map over the daemon's environment and cannot remove a name, so
    * a secret is set to the empty string instead. That keeps the workspace token, the agent
@@ -169,9 +156,7 @@ final class AgentScopedCommands implements AgentCommands {
       merged.put("HTTP_PROXY", url);
       merged.put("http_proxy", url);
     }
-    // Last, the push base's rule after any GIT_CONFIG_* pairs already set (qits-3148).
-    PushBase base = pushBase.get();
-    return base == null ? merged : base.environment(merged, processEnv);
+    return merged;
   }
 
   /**

@@ -521,14 +521,6 @@ final class AgentRuntime implements AutoCloseable {
     }
   }
 
-  /** Where agents' own pushes go (qits-3148, {@link PushBase}); set once at startup. */
-  private volatile PushBase pushBase = PushBase.NONE;
-
-  /** Give every harness started from now the push base's rule ({@link PushBase#environment}). */
-  void pushBase(PushBase base) {
-    this.pushBase = base == null ? PushBase.NONE : base;
-  }
-
   private Seat seat(Agent agent, EntityFacts entity) {
     AgentCommands scoped =
         new AgentScopedCommands(
@@ -538,8 +530,7 @@ final class AgentRuntime implements AutoCloseable {
             () -> agent.sessionId,
             () -> agent.harness == null ? null : agent.harness.name(),
             (commandId, command) -> commandAgents.put(commandId, agent.agentId),
-            terminalTurns::type)
-            .pushBase(() -> pushBase);
+            terminalTurns::type);
     return new Seat(
         agent.agentId,
         agent.workId,
