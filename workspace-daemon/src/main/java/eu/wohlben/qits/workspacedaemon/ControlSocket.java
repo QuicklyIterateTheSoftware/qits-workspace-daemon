@@ -145,12 +145,6 @@ public class ControlSocket {
   @ConfigProperty(name = "qits.workspace-daemon.git-base-url")
   Optional<String> gitBaseUrlConfig;
 
-  // Where pushes go (qits-3148): qits-workspaces sets it at every container creation from the
-  // githost-go-writes toggle. Unset or equal to the clone base ⇒ pushes go to origin, as before.
-  // Remove with qits-3168.
-  @ConfigProperty(name = "qits.workspace-daemon.git-push-url")
-  Optional<String> gitPushUrlConfig;
-
   // Build identity baked into the native image (filtered from Maven at build time, see pom.xml +
   // application.properties). Announced in the Hello so the backend's workspace registry can show
   // which daemon build a running container is on (docs/epics/qits-workspace-registry/). Optional so
@@ -638,7 +632,6 @@ public class ControlSocket {
             autoPushMaxAttempts,
             autoPushBackoffInitialMs,
             autoPushBackoffMaxMs);
-    sync.pushBase(PushBase.of(gitBaseUrlConfig.orElse(""), gitPushUrlConfig.orElse("")));
     originSync = sync;
     sync.start();
     // The API goes up only now: its file routes read agent worktrees, which are made from the base
@@ -781,8 +774,7 @@ public class ControlSocket {
     AgentPluginService plugins =
         new AgentPluginService(processes, claudeMount, WORKSPACE_DIR.toPath(), defaults);
     AgentConfigCheckout configs =
-        new AgentConfigCheckout(
-            AGENT_CONFIG_DIR, gitBaseUrlConfig.orElse(""), gitPushUrlConfig.orElse(""), this::send);
+        new AgentConfigCheckout(AGENT_CONFIG_DIR, gitBaseUrlConfig.orElse(""), this::send);
     agentConfigs = configs;
     AgentRuntime runtime =
         new AgentRuntime(
@@ -820,8 +812,6 @@ public class ControlSocket {
                 plugins.install(pluginId);
               }
             });
-    // Agents push with their own git too: their harness gets the same push rule (qits-3148).
-    runtime.pushBase(PushBase.of(gitBaseUrlConfig.orElse(""), gitPushUrlConfig.orElse("")));
     agents = runtime;
     // The sign-in terminal is nobody's agent: a launch service of the workspace's own serves it.
     AgentLaunchService workspaceLaunch =

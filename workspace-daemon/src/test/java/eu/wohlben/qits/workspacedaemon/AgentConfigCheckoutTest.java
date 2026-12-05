@@ -189,27 +189,6 @@ class AgentConfigCheckoutTest {
   }
 
   @Test
-  void withAPushBaseTheSyncPushesThereAndClonesStayOnTheCloneBase() throws Exception {
-    // qits-3148: the checkout clones from the clone base and pushes to the push base.
-    configs.close(Duration.ofSeconds(30));
-    Path pushBase = tmp.resolve("push");
-    Path pushOrigin = pushBase.resolve(REPOSITORY_PATH);
-    Files.createDirectories(pushOrigin.getParent());
-    git(tmp, "clone", "--quiet", "--bare", origin.toString(), pushOrigin.toString());
-    configs =
-        new AgentConfigCheckout(root, "file://" + tmp + "/", "file://" + pushBase + "/", sent::add);
-    Path tree = ensure().orElseThrow();
-    Files.writeString(tree.resolve("memory/MEMORY.md"), "- learned\n");
-
-    configs.sync("agent-1");
-
-    String head = line(gitDir(), "--git-dir=" + gitDir(), "rev-parse", BRANCH);
-    assertEquals(head, line(pushOrigin, "rev-parse", BRANCH));
-    assertEquals("", git(origin, "branch", "--list", BRANCH));
-    assertFalse(configs.dirty("agent-1"), "the push base has the commit");
-  }
-
-  @Test
   void aSyncWithNothingChangedMakesNoCommitAndNoPush() throws Exception {
     ensure().orElseThrow();
     String before = line(gitDir(), "--git-dir=" + gitDir(), "rev-parse", BRANCH);
