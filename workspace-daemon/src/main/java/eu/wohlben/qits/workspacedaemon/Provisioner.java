@@ -203,6 +203,16 @@ public final class Provisioner {
                     + tampered));
         return null;
       }
+      // A clone cut off before it finished (qits-3002: a slot failed at its deadline keeps its
+      // volume for the next start) leaves a .git with no commit checked out. Taking that for a
+      // checkout would report an empty clone as Provisioned; say it is unusable instead, so
+      // qits-workspaces discards the volume rather than starting over it again.
+      if (capture(headCommitArgv(workspaceDir.getPath())).exitCode() != 0) {
+        return UNUSABLE_CHECKOUT_PREFIX
+            + workspaceDir.getPath()
+            + " is not a usable checkout: it has no HEAD commit, the trace of a clone that was cut"
+            + " off";
+      }
       if (!alignExistingCheckoutOrigin(workspaceDir, gitBase, env, emit)) {
         return "could not align the existing checkout with its project-scoped origin";
       }
@@ -256,6 +266,17 @@ public final class Provisioner {
         PARTIAL_CLONE_FILTER,
         "--",
         path);
+  }
+
+  /**
+   * How a failed provision over an existing {@code .git} that holds no commit begins (qits-3002).
+   * qits-workspaces reads "not a usable checkout" in it as a volume to discard, not to start over.
+   */
+  static final String UNUSABLE_CHECKOUT_PREFIX = "the existing checkout at ";
+
+  /** Whether {@code repository}'s HEAD names a commit: exit 0 when it does. */
+  static List<String> headCommitArgv(String repository) {
+    return List.of("git", "-C", repository, "rev-parse", "--verify", "--quiet", "HEAD^{commit}");
   }
 
   /** The filter every clone the provisioner makes takes; see {@link #cloneArgv}. */

@@ -269,6 +269,35 @@ class ProvisionerTest {
   }
 
   /**
+   * qits-3002: a slot that failed at its provision deadline keeps its volume for the next start, and
+   * the clone it cut off can have left a {@code .git} with no commit in it. That is not a checkout:
+   * the boot says so, rather than skipping the clone and reporting an empty one as Provisioned.
+   */
+  @Test
+  void aCutOffBaseCloneIsReportedUnusableRatherThanProvisioned(@TempDir Path tmp)
+      throws IOException, InterruptedException {
+    Path gitBase = tmp.resolve("git");
+    servedWrapper(gitBase, "proj-1", "my-wrapper");
+    Path base = Files.createDirectories(tmp.resolve("base"));
+    Env env = new Env("ws-1", "repo-abc", "proj-1", "my-wrapper", gitBase.toUri().toString());
+    // What a clone killed during its fetch leaves: the repository and its origin, no commit.
+    git(base, "init", "--quiet", "--initial-branch=main");
+    String origin = gitBase.resolve("proj-1").resolve("my-wrapper").toUri().toString();
+    git(base, "remote", "add", "origin", origin);
+    List<DaemonMessage> out = new ArrayList<>();
+
+    assertFalse(Provisioner.provision(base.toFile(), env, out::add));
+
+    assertTrue(
+        out.getLast() instanceof ProvisionFailed failed
+            && failed.message().startsWith(Provisioner.UNUSABLE_CHECKOUT_PREFIX)
+            && failed.message().contains("not a usable checkout"),
+        out.toString());
+    assertTrue(
+        out.stream().noneMatch(m -> m instanceof Provisioned), "an empty clone is not provisioned");
+  }
+
+  /**
    * Agents share the OS user and could write the base clone's config while the last container ran.
    * The next boot must not run git over it with the workspace's credential.
    */
