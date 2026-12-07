@@ -69,6 +69,7 @@
              proxy (`pacts/qits-workspaces-service_qits-workspace-daemon.json`). -->
         <qits.platform-access-monorepo-pacts-qits-workspace-daemon.version>2026.1103.101116</qits.platform-access-monorepo-pacts-qits-workspace-daemon.version>
         <qits.workspaces-service-pacts-qits-workspace-daemon.version>2026.1111.224614</qits.workspaces-service-pacts-qits-workspace-daemon.version>
+        <qits.workspaces-goservice-pacts-qits-workspace-daemon.version>2026.1207.165027</qits.workspaces-goservice-pacts-qits-workspace-daemon.version>
         <!-- The platform's shared rules, test scope (qits-1754): ProviderStateCoverageRules checks
              every state golden-masters/index.json records has its @State callback on
              ConsumerPactVerificationTest. Published by qits-integrations-quarkus into the same
@@ -152,6 +153,13 @@
                 <groupId>eu.wohlben.qits</groupId>
                 <artifactId>qits-workspaces-service-pacts-qits-workspace-daemon</artifactId>
                 <version>${qits.workspaces-service-pacts-qits-workspace-daemon.version}</version>
+            </dependency>
+            <dependency>
+                <!-- Test scope at every declaration site: qits-workspaces-service's consumer pact, verified by
+                     ConsumerPactVerificationTest. -->
+                <groupId>eu.wohlben.qits</groupId>
+                <artifactId>qits-workspaces-goservice-pacts-qits-workspace-daemon</artifactId>
+                <version>${qits.workspaces-goservice-pacts-qits-workspace-daemon.version}</version>
             </dependency>
             <dependency>
                 <!-- The platform's shared rules, test scope. ProviderStateCoverageRules is what
