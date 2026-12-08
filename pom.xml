@@ -64,11 +64,11 @@
              daemon, test scope only. Released coordinate, exact pin; the maintenance bump moves
              it. -->
         <qits.landing-app-pacts-qits-workspace-daemon.version>2026.1123.90130</qits.landing-app-pacts-qits-workspace-daemon.version>
-        <!-- qits-1149: the two other consumers whose pacts name this daemon — qits-platform-access-cli
-             (`pacts/qits-platform-access-cli_qits-workspace-daemon.json`) and qits-workspaces-service's
-             proxy (`pacts/qits-workspaces-service_qits-workspace-daemon.json`). -->
+        <!-- qits-1149: the other consumers whose pacts name this daemon — qits-platform-access-cli
+             (`pacts/qits-platform-access-cli_qits-workspace-daemon.json`) and the workspaces
+             service's proxy (`pacts/qits-workspaces-goservice_qits-workspace-daemon.json`; the
+             retired Java qits-workspaces-service is no longer pinned, qits-3336). -->
         <qits.platform-access-monorepo-pacts-qits-workspace-daemon.version>2026.1103.101116</qits.platform-access-monorepo-pacts-qits-workspace-daemon.version>
-        <qits.workspaces-service-pacts-qits-workspace-daemon.version>2026.1111.224614</qits.workspaces-service-pacts-qits-workspace-daemon.version>
         <qits.workspaces-goservice-pacts-qits-workspace-daemon.version>2026.1207.165027</qits.workspaces-goservice-pacts-qits-workspace-daemon.version>
         <!-- The platform's shared rules, test scope (qits-1754): ProviderStateCoverageRules checks
              every state golden-masters/index.json records has its @State callback on
@@ -148,14 +148,7 @@
                 <version>${qits.platform-access-monorepo-pacts-qits-workspace-daemon.version}</version>
             </dependency>
             <dependency>
-                <!-- Test scope at every declaration site: qits-workspaces-service's consumer pact, verified by
-                     ConsumerPactVerificationTest. -->
-                <groupId>eu.wohlben.qits</groupId>
-                <artifactId>qits-workspaces-service-pacts-qits-workspace-daemon</artifactId>
-                <version>${qits.workspaces-service-pacts-qits-workspace-daemon.version}</version>
-            </dependency>
-            <dependency>
-                <!-- Test scope at every declaration site: qits-workspaces-service's consumer pact, verified by
+                <!-- Test scope at every declaration site: qits-workspaces-goservice's consumer pact, verified by
                      ConsumerPactVerificationTest. -->
                 <groupId>eu.wohlben.qits</groupId>
                 <artifactId>qits-workspaces-goservice-pacts-qits-workspace-daemon</artifactId>
