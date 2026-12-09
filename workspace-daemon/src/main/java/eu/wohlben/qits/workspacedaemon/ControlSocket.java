@@ -439,6 +439,22 @@ public class ControlSocket {
 
   private static final int PENDING_OUTBOUND_CAP = 4096;
 
+  /** At most one receive-error WARN in this time, so a storm of errors cannot flood the log. */
+  static final long RECEIVE_ERROR_LOG_MILLIS = 60_000;
+
+  /** RFC 6455: the message was too big to process. */
+  private static final short CLOSE_TOO_BIG = 1009;
+
+  /** RFC 6455: an error stopped the endpoint from handling the message. */
+  private static final short CLOSE_UNEXPECTED = 1011;
+
+  private final Object receiveErrorLock = new Object();
+
+  /** When the last receive-error WARN was written (0 for never), and how many came since. */
+  private long receiveErrorLoggedMillis;
+
+  private int receiveErrorsUnlogged;
+
   /**
    * Guards the transition between buffering (socket down) and direct-write (socket up) so a
    * worker-thread {@link #send} can't interleave with {@link #onConnected}'s publish+flush: without
@@ -1169,8 +1185,7 @@ public class ControlSocket {
           }
           reconnect(0);
         });
-    ws.exceptionHandler(
-        t -> LOG.debugf("workspace-daemon control socket error: %s", t.getMessage()));
+    ws.exceptionHandler(t -> onReceiveError(ws, t));
     synchronized (sendLock) {
       // Announce, then drain the boot-provision buffer, then publish `socket` LAST — all under
       // sendLock. So a worker-thread send() (also under the lock) either ran before us (its frame
@@ -1215,6 +1230,43 @@ public class ControlSocket {
           });
     }
     LOG.infof("workspace-daemon control socket established for workspace %s", workspaceId);
+  }
+
+  /**
+   * An error on an open socket: most often a message over {@link DaemonDial#MAX_MESSAGE_BYTES},
+   * which Vert.x has already dropped while keeping the connection open. Such a socket looks healthy
+   * and hears nothing (qits-3566, as the runner did in qits-3371). So the error is logged at WARN,
+   * with the limit and at most once a minute, and the socket is closed: the close handler
+   * reconnects as after any other lost connection.
+   */
+  private void onReceiveError(WebSocket ws, Throwable t) {
+    String error = String.valueOf(t.getMessage());
+    long now = System.currentTimeMillis();
+    boolean due;
+    int unlogged;
+    synchronized (receiveErrorLock) {
+      due =
+          receiveErrorLoggedMillis == 0
+              || now - receiveErrorLoggedMillis >= RECEIVE_ERROR_LOG_MILLIS;
+      unlogged = receiveErrorsUnlogged;
+      if (due) {
+        receiveErrorLoggedMillis = now;
+        receiveErrorsUnlogged = 0;
+      } else {
+        receiveErrorsUnlogged++;
+      }
+    }
+    if (due) {
+      LOG.warnf(
+          "workspace-daemon control socket failed to receive (%s: %s; the message limit is %d"
+              + " bytes); closing it to reconnect (%d more such errors since the last of these"
+              + " lines)",
+          t.getClass().getSimpleName(), error, DaemonDial.MAX_MESSAGE_BYTES, unlogged);
+    }
+    if (!ws.isClosed()) {
+      boolean tooBig = error.contains("max message size");
+      ws.close(tooBig ? CLOSE_TOO_BIG : CLOSE_UNEXPECTED, tooBig ? "message too big" : "error");
+    }
   }
 
   private void flushPending(WebSocket ws) {
