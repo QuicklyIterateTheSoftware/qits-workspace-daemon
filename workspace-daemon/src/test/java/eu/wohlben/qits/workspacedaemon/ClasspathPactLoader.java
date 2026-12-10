@@ -29,7 +29,6 @@ import org.jboss.logging.Logger;
  * jars (the pinned consumer pact jars, which is the point) as well as in plain directories. A pact
  * file is named {@code <consumer>_<provider>.json} with both repository names (e.g. {@code
  * qits-workspaces-service_qits-workspace-daemon.json}); a file under any other name is not loaded.
- * A copy of qits-edge-service's loader.
  *
  * <p><b>Finding nothing is no longer allowed.</b> The landing app's pact jar,
  * {@code qits-landing-app-pacts-qits-workspace-daemon}, is pinned in the pom, and {@link #REQUIRED}
