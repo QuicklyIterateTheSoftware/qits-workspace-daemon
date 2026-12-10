@@ -88,11 +88,33 @@ release-request:
       # $QITS_DOMAIN.
       qits_domain=${QITS_DOMAIN:-wohlben.eu}
       ref="registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/workspace:$QITS_CI_SHA"
+      # THE PREVIOUS RELEASE'S LAYERS (qits-3560). The builder has no local cache, so every step got
+      # a new layer digest even where nothing changed, and the registry stored the image again.
+      # `--export-cache type=inline` writes the cache into the pushed image; `import_cache` prints
+      # the `--import-cache` of the newest calver tag, the previous release (the GC always keeps it).
+      # The run's bearer reads the tag list. Any failure only means a full build, never a failed one.
+      import_cache() {
+        # The header goes in on stdin (`-H @-`), so the token is on no command line.
+        _tag=$(printf 'Authorization: Bearer %s\n' "${QITS_TOKEN:-}" |
+          curl -fsS --max-time 30 -H @- \
+            "https://registry.qits.$qits_domain/v2/$QITS_IMAGE_REPOSITORY/$1/tags/list" |
+          jq -r '.tags[]?' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' |
+          sort -t . -k 1,1n -k 2,2n -k 3,3n | tail -n 1) || _tag=''
+        if [ -n "$_tag" ]; then
+          echo "layer cache: reusing $1:$_tag" >&2
+          echo "--import-cache type=registry,ref=registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/$1:$_tag"
+        else
+          echo "layer cache: no earlier release of $1 found, building without it" >&2
+        fi
+      }
+      cache=$(import_cache workspace)
+      # shellcheck disable=SC2086 # $cache is zero or two words on purpose
       buildctl build --frontend dockerfile.v0 \
         --local context=. --local dockerfile=docker \
         --opt build-arg:QITS_DOMAIN="$qits_domain" \
         --secret id=qits-client-id,src=/tmp/qits-client-id \
         --secret id=qits-client-secret,src=/tmp/qits-client-secret \
+        $cache --export-cache type=inline \
         --output "type=image,name=$ref,push=true"
 
 release:
@@ -104,24 +126,43 @@ release:
       # $QITS_DOMAIN.
       qits_domain=${QITS_DOMAIN:-wohlben.eu}
       ref="registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/workspace:$QITS_VERSION"
+      # The previous release's layers, as in the release-request slot (qits-3560).
+      import_cache() {
+        # The header goes in on stdin (`-H @-`), so the token is on no command line.
+        _tag=$(printf 'Authorization: Bearer %s\n' "${QITS_TOKEN:-}" |
+          curl -fsS --max-time 30 -H @- \
+            "https://registry.qits.$qits_domain/v2/$QITS_IMAGE_REPOSITORY/$1/tags/list" |
+          jq -r '.tags[]?' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' |
+          sort -t . -k 1,1n -k 2,2n -k 3,3n | tail -n 1) || _tag=''
+        if [ -n "$_tag" ]; then
+          echo "layer cache: reusing $1:$_tag" >&2
+          echo "--import-cache type=registry,ref=registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/$1:$_tag"
+        else
+          echo "layer cache: no earlier release of $1 found, building without it" >&2
+        fi
+      }
+      cache=$(import_cache workspace)
+      # shellcheck disable=SC2086 # $cache is zero or two words on purpose
       buildctl build --frontend dockerfile.v0 \
         --local context=. --local dockerfile=docker \
         --opt build-arg:QITS_DOMAIN="$qits_domain" \
         --secret id=qits-client-id,src=/tmp/qits-client-id \
         --secret id=qits-client-secret,src=/tmp/qits-client-secret \
+        $cache --export-cache type=inline \
         --output "type=image,name=$ref,push=true"
 
       # GENERATED, NEVER SUBMITTED — the postlude PUTs it for the two artifacts that declare it. It
-      # comes out of the same build as the image, on build args byte-identical to the push above, so
-      # it describes the very resolve that produced those bytes and costs a cache hit rather than a
+      # comes out of the same build as the image, on build args and cache identical to the push above,
+      # so it describes the very resolve that produced those bytes and costs a cache hit rather than a
       # second compile.
+      # shellcheck disable=SC2086
       buildctl build --frontend dockerfile.v0 \
         --local context=. --local dockerfile=docker \
         --opt target=sbom \
         --opt build-arg:QITS_DOMAIN="$qits_domain" \
         --secret id=qits-client-id,src=/tmp/qits-client-id \
         --secret id=qits-client-secret,src=/tmp/qits-client-secret \
-        --output type=local,dest=.sbom
+        $cache --output type=local,dest=.sbom
 
       buildctl build --frontend dockerfile.v0 \
         --local context=. --local dockerfile=docker \
