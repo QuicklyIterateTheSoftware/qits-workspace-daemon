@@ -13,7 +13,7 @@
          :8080 dev-guard, isolated-test chunking, enforcer, jandex) is intentionally omitted. -->
     <groupId>eu.wohlben</groupId>
     <artifactId>qits</artifactId>
-    <version>2026.1213.211859</version>
+    <version>2026.1213.213203</version>
     <packaging>pom</packaging>
 
     <modules>
