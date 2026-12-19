@@ -2024,6 +2024,60 @@ class AgentsApiTest {
     }
   }
 
+  @Test
+  void aStandingAgentStartsInBaseCheckoutWithWorktreeEnvAndRemovalKeepsBase() throws Exception {
+    JsonObject start =
+        new JsonObject()
+            .put("agentId", "standing-dev")
+            .put("standing", true)
+            .put("mode", "CHAT")
+            .put(
+                "env",
+                new JsonObject()
+                    .put("QITS_TOKEN", "tok-project-agent-qits-developer")
+                    .put("QITS_FAKE_LOG", fakeLog.toString()));
+
+    Answer started = post("/agent-worktrees", start);
+    assertEquals(200, started.status(), started.raw());
+    assertTrue(started.body().getBoolean("launched"));
+    assertEquals(worktrees.base().toString(), started.body().getString("path"));
+
+    waitForFile(fakeLog.resolveSibling("harness.cwd"));
+    assertEquals(
+        worktrees.base().toRealPath().toString(),
+        Files.readString(fakeLog.resolveSibling("harness.cwd")).trim());
+    assertEquals(
+        "agent=standing-dev work=",
+        Files.readString(fakeLog.resolveSibling("harness.identity")).trim());
+
+    Answer view = get("/agent-worktrees/standing-dev");
+    assertEquals(200, view.status(), view.raw());
+    assertEquals(worktrees.base().toString(), view.body().getString("path"));
+    assertTrue(view.body().getBoolean("harnessRunning"));
+
+    Answer files = get("/agent-worktrees/standing-dev/files");
+    assertEquals(200, files.status(), files.raw());
+
+    Answer check = get("/agent-worktrees/standing-dev/cleanup-check");
+    assertEquals(200, check.status(), check.raw());
+    assertTrue(check.body().getBoolean("clean"));
+
+    Answer removed = delete("/agent-worktrees/standing-dev?force=true");
+    assertEquals(200, removed.status(), removed.raw());
+    assertTrue(Files.isDirectory(worktrees.base().resolve(".git")), "base clone must survive");
+    assertFalse(Files.exists(worktrees.agentDir("standing-dev")));
+  }
+
+  private void waitForFile(Path path) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (!Files.isRegularFile(path) || Files.size(path) == 0) {
+      if (System.nanoTime() > deadline) {
+        throw new AssertionError("file did not appear: " + path);
+      }
+      Thread.sleep(25);
+    }
+  }
+
   private static <T> T await(Future<T> future) throws Exception {
     return future.toCompletionStage().toCompletableFuture().get(30, TimeUnit.SECONDS);
   }

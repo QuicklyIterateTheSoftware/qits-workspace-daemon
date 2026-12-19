@@ -648,6 +648,11 @@ public class ControlSocket {
             autoPushMaxAttempts,
             autoPushBackoffInitialMs,
             autoPushBackoffMaxMs);
+    sync.setStandingAgent(
+        () -> {
+          AgentRuntime runtime = agents;
+          return runtime == null ? Optional.empty() : runtime.standingAgentId();
+        });
     originSync = sync;
     sync.start();
     // The API goes up only now: its file routes read agent worktrees, which are made from the base

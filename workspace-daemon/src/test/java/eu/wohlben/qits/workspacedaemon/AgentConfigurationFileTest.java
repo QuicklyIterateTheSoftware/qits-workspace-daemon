@@ -102,6 +102,32 @@ class AgentConfigurationFileTest {
   }
 
   @Test
+  void disabledPluginsPropagateFromDocumentIntoResolvedSurface() {
+    String document =
+        """
+        {"version":2,"generatedAt":"2026-12-19T13:00:00Z","surfaces":[
+          {"configuration":{
+             "surface":"project.agent","harness":"CLAUDE","model":"","effort":"",
+             "remoteControl":true,"permissionMode":"SKIP_PERMISSIONS","activityTracking":true,
+             "systemPrompt":"","initialPrompt":"","mcpServers":[],
+             "disabledPlugins":["jdtls-lsp@claude-plugins-official","gopls-lsp@claude-plugins-official"]},
+           "externalMcpServers":[]}]}""";
+    Path target = dir.resolve("agent-configuration-plugins.json");
+
+    String path =
+        AgentConfigurationFile.materialize(Optional.of(document), Optional.of(target.toString()))
+            .orElseThrow();
+    AgentSurfaceConfigurations configurations = AgentSurfaceConfigurations.readFrom(path);
+
+    assertEquals(
+        java.util.List.of(
+            "jdtls-lsp@claude-plugins-official", "gopls-lsp@claude-plugins-official"),
+        configurations
+            .resolve(AgentSurface.PROJECT_AGENT, AgentType.CLAUDE, true)
+            .disabledPlugins());
+  }
+
+  @Test
   void aMalformedDocumentFailsAtBootNamingTheFile() {
     Path target = dir.resolve("agent-configuration.json");
 

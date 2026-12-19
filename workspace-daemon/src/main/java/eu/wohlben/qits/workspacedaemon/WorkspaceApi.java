@@ -740,8 +740,9 @@ public class WorkspaceApi {
     if (agentId == null || agentId.isBlank()) {
       throw new InvalidCommandRequestException("agentId is required");
     }
+    boolean standing = booleanField(json, "standing");
     String wrapperBranch = json.getString("wrapperBranch");
-    if (wrapperBranch == null || wrapperBranch.isBlank()) {
+    if (!standing && (wrapperBranch == null || wrapperBranch.isBlank())) {
       throw new InvalidCommandRequestException("wrapperBranch is required");
     }
     Map<String, String> env = new java.util.LinkedHashMap<>();
@@ -770,17 +771,17 @@ public class WorkspaceApi {
         parseEnum(json.getString("mode"), AgentLaunchMode::valueOf, "mode"),
         entityFacts(json),
         agentConfig(json),
-        restorable(json));
+        booleanField(json, "restorable"),
+        standing);
   }
 
   /**
-   * A start's optional {@code restorable} (qits-2088): the host holds a copy of the session it
-   * names. Absent is false — every host before it — and anything but a boolean is a 400.
+   * An optional boolean field: absent or null is false, and anything else is a 400.
    */
-  private static boolean restorable(JsonObject json) {
-    Object raw = json.getValue("restorable");
+  private static boolean booleanField(JsonObject json, String field) {
+    Object raw = json.getValue(field);
     if (raw != null && !(raw instanceof Boolean)) {
-      throw new InvalidCommandRequestException("restorable must be a boolean");
+      throw new InvalidCommandRequestException(field + " must be a boolean");
     }
     return Boolean.TRUE.equals(raw);
   }
@@ -951,14 +952,16 @@ public class WorkspaceApi {
    * marker, so an edit is seen on the next request.
    */
   private Reply dispatchFiles(String agentId, String verb, String pathParam) {
-    if (!worktrees.exists(agentId)) {
+    boolean standing = agents != null && agents.isStanding(agentId);
+    if (!standing && !worktrees.exists(agentId)) {
       return new Reply(404, WorkspaceJson.error("No such agent"));
     }
+    Path root = standing ? worktrees.base() : worktrees.wrapperDir(agentId);
     AgentFiles files =
         agentFiles.computeIfAbsent(
             agentId,
             id -> {
-              LocalWorkspaceFiles local = new LocalWorkspaceFiles(worktrees.wrapperDir(id));
+              LocalWorkspaceFiles local = new LocalWorkspaceFiles(root);
               return new AgentFiles(
                   new WorkspaceFileBrowser(local),
                   new DetectionService(local, () -> declaredFrameworks.get()),
@@ -970,12 +973,12 @@ public class WorkspaceApi {
           new Reply(200, WorkspaceJson.content(files.browser().readFile(pathParam)));
       case DETECTION_PATH ->
           new Reply(
-              200, WorkspaceJson.detection(files.detection().detect(worktrees.marker(agentId))));
+              200, WorkspaceJson.detection(files.detection().detect(worktrees.markerFor(root))));
       default ->
           new Reply(
               200,
               WorkspaceJson.componentMap(
-                  files.componentMap().componentMap(worktrees.marker(agentId))));
+                  files.componentMap().componentMap(worktrees.markerFor(root))));
     };
   }
 

@@ -650,4 +650,49 @@ class OriginSyncTest {
     assertEquals(0, sync.fetchAll());
     assertTrue(sync.warned.isEmpty(), "an ordinary submodule is passed over without a word");
   }
+
+  @Test
+  void aStandingAgentsItemWorktreeIsPushedWithItsCredential() throws Exception {
+    sync.setStandingAgent(() -> Optional.of("standing-dev"));
+    Path itemWt = estate.base().getParent().resolve("worktrees/qits-4211").resolve("child");
+    Files.createDirectories(itemWt.getParent());
+    git(
+        estate.base().resolve(CHILD),
+        "worktree",
+        "add",
+        "--quiet",
+        "-b",
+        "ticket/qits-4211-fix",
+        itemWt.toString(),
+        "origin/main");
+    Files.writeString(itemWt.resolve("lib.txt"), "standing fix\n");
+    git(itemWt, "commit", "--quiet", "-am", "standing fix");
+    String head = line(itemWt, "rev-parse", "HEAD");
+
+    List<AgentBranchPushed> pushed = sync.pushCycle();
+
+    assertEquals(
+        List.of(new AgentBranchPushed("standing-dev", "child", "ticket/qits-4211-fix", head)),
+        pushed);
+    assertEquals(head, line(estate.childOrigin(), "rev-parse", "ticket/qits-4211-fix"));
+  }
+
+  @Test
+  void fetchAllFastForwardsCleanBaseDefaultBranchWhenStandingAgentActive() throws Exception {
+    sync.setStandingAgent(() -> Optional.of("standing-dev"));
+    // Advance wrapper origin/main from a separate clone
+    Path writer = tmp.resolve("writer");
+    git(tmp, "clone", "--quiet", estate.wrapperOrigin().toString(), writer.toString());
+    git(writer, "config", "user.email", "t@t");
+    git(writer, "config", "user.name", "t");
+    Files.writeString(writer.resolve("new-main.txt"), "hello\n");
+    git(writer, "add", "new-main.txt");
+    git(writer, "commit", "--quiet", "-m", "advance main");
+    git(writer, "push", "--quiet", "origin", "main");
+    String newHead = line(writer, "rev-parse", "HEAD");
+
+    assertEquals(0, sync.fetchAll());
+    assertEquals(newHead, line(estate.base(), "rev-parse", "HEAD"));
+    assertTrue(Files.exists(estate.base().resolve("new-main.txt")));
+  }
 }
