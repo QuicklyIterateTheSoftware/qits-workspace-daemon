@@ -143,6 +143,7 @@ final class OriginSync {
 
   /** Milliseconds on a monotonic clock; a test steps it instead of sleeping. */
   private final LongSupplier clock;
+  private volatile java.util.function.Supplier<Optional<String>> standingAgent = Optional::empty;
 
   /**
    * The deadline of every fetch and push. Package-private and mutable only so a test can shorten
@@ -240,6 +241,11 @@ final class OriginSync {
           thread.setDaemon(true);
           return thread;
         });
+  }
+
+  /** Wire the active standing agent lookup so {@code /workspace/worktrees} pushes and clean main fast-forwards run for it (qits-4213). */
+  void setStandingAgent(java.util.function.Supplier<Optional<String>> standingAgent) {
+    this.standingAgent = standingAgent == null ? Optional::empty : standingAgent;
   }
 
   /** Start the two timers. */
@@ -346,6 +352,9 @@ final class OriginSync {
               AgentWorktrees.ORIGIN_TAGS_REFSPEC);
       if (fetched.ok()) {
         cleared("fetch-failed:" + target.where());
+        if (standingAgent.get().isPresent() && isBaseRepoTarget(target)) {
+          fastForwardIfCleanDefaultBranch(target);
+        }
       } else {
         failures++;
         if (closed) {
@@ -371,27 +380,39 @@ final class OriginSync {
       return pushed;
     }
     Path agentsRoot = worktrees.agentsRoot().toAbsolutePath().normalize();
+    Path baseParent = worktrees.base().toAbsolutePath().normalize().getParent();
+    Path itemWorktreesRoot = baseParent == null ? null : baseParent.resolve("worktrees");
+    Optional<String> standingId = standingAgent.get();
     List<AgentWorktrees.Repo> repos = worktrees.repositories();
     for (AgentWorktrees.Repo repo : repos) {
       Path repository = worktrees.dirOf(repo);
       for (Worktree worktree : list(repository)) {
         Path path = worktree.path().toAbsolutePath().normalize();
-        if (worktree.branch() == null
-            || !path.startsWith(agentsRoot)
-            || path.equals(agentsRoot)
-            || worktree.branch().equals(repo.defaultBranch())) {
+        if (worktree.branch() == null || worktree.branch().equals(repo.defaultBranch())) {
           continue;
         }
-        String agentId = agentsRoot.relativize(path).getName(0).toString();
-        // Only the worktree the daemon made for this agent counts. Agents share the OS user, so one
-        // could add a worktree of its own under another agent's directory; its branch must never be
-        // pushed with that other agent's credential.
-        if (!AgentWorktrees.validAgentId(agentId)
-            || !worktrees.contained(agentId)
-            || !path.equals(expectedWorktree(agentId, repo))) {
-          continue;
+        if (path.startsWith(agentsRoot) && !path.equals(agentsRoot)) {
+          String agentId = agentsRoot.relativize(path).getName(0).toString();
+          // Only the worktree the daemon made for this agent counts. Agents share the OS user, so one
+          // could add a worktree of its own under another agent's directory; its branch must never be
+          // pushed with that other agent's credential.
+          if (!AgentWorktrees.validAgentId(agentId)
+              || !worktrees.contained(agentId)
+              || !path.equals(expectedWorktree(agentId, repo))) {
+            continue;
+          }
+          report(pushIfNew(target(repo), agentId, worktree.branch(), worktree.head()), pushed);
+        } else if (standingId.isPresent()
+            && itemWorktreesRoot != null
+            && path.startsWith(itemWorktreesRoot)
+            && !path.equals(itemWorktreesRoot)
+            && itemWorktreesRoot.relativize(path).getNameCount() == 2
+            && !Files.isSymbolicLink(path)) {
+          // A standing agent's item worktree created by `qits worktree take <qid>` (qits-4213).
+          report(
+              pushIfNew(target(repo), standingId.get(), worktree.branch(), worktree.head()),
+              pushed);
         }
-        report(pushIfNew(target(repo), agentId, worktree.branch(), worktree.head()), pushed);
       }
     }
     String wrapperDefault = repos.get(0).defaultBranch();
@@ -802,6 +823,36 @@ final class OriginSync {
       Thread.sleep(ms);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
+    }
+  }
+
+  private boolean isBaseRepoTarget(Target target) {
+    Path base = worktrees.base().toAbsolutePath().normalize();
+    Path dir = target.dir().toAbsolutePath().normalize();
+    return dir.equals(base) || dir.startsWith(base);
+  }
+
+  private void fastForwardIfCleanDefaultBranch(Target target) {
+    String defaultBranch = AgentWorktrees.defaultBranch(target.dir());
+    if (defaultBranch == null || defaultBranch.isBlank()) {
+      return;
+    }
+    GitExec.Out branch = GitExec.git(target.dir(), "symbolic-ref", "--quiet", "--short", "HEAD");
+    if (!branch.ok() || !defaultBranch.equals(branch.line())) {
+      return;
+    }
+    GitExec.Out status =
+        GitExec.git(
+            target.dir(), "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all");
+    if (!status.ok() || !status.stdout().isBlank()) {
+      return;
+    }
+    GitExec.Out merged =
+        GitExec.git(target.dir(), "merge", "--ff-only", "--quiet", "origin/" + defaultBranch);
+    if (!merged.ok()) {
+      LOG.debugf(
+          "could not fast-forward %s to origin/%s: %s",
+          target.where(), defaultBranch, merged.message());
     }
   }
 

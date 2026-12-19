@@ -84,7 +84,40 @@ final class AgentRuntime implements AutoCloseable {
       AgentLaunchMode mode,
       EntityFacts entity,
       AgentConfigCheckout.AgentConfig agentConfig,
-      boolean restorable) {
+      boolean restorable,
+      boolean standing) {
+
+    /** A non-standing start (every start before qits-4213). */
+    Start(
+        String agentId,
+        String workId,
+        String entityId,
+        String wrapperBranch,
+        AgentType harness,
+        String sessionId,
+        Map<String, String> env,
+        String instruction,
+        AgentSurface surface,
+        AgentLaunchMode mode,
+        EntityFacts entity,
+        AgentConfigCheckout.AgentConfig agentConfig,
+        boolean restorable) {
+      this(
+          agentId,
+          workId,
+          entityId,
+          wrapperBranch,
+          harness,
+          sessionId,
+          env,
+          instruction,
+          surface,
+          mode,
+          entity,
+          agentConfig,
+          restorable,
+          false);
+    }
 
     /** A start the host offers no session copy for: every start before qits-2088. */
     Start(
@@ -201,6 +234,7 @@ final class AgentRuntime implements AutoCloseable {
     volatile Map<String, String> env = Map.of();
     volatile AgentSurface surface = AgentSurface.TICKET_DISPATCH;
     volatile AgentLaunchMode mode = AgentLaunchMode.CHAT;
+    volatile boolean standing;
     volatile String commandId;
     volatile Path directory;
     volatile AgentLaunchService launch;
@@ -336,7 +370,7 @@ final class AgentRuntime implements AutoCloseable {
    * starts a harness that has stopped.
    */
   synchronized Started start(Start request) {
-    if (request.workId() == null || request.workId().isBlank()) {
+    if (!request.standing() && (request.workId() == null || request.workId().isBlank())) {
       throw new AgentWorktrees.AgentWorktreeException("workId is required");
     }
     if (request.sessionId() != null
@@ -344,9 +378,20 @@ final class AgentRuntime implements AutoCloseable {
         && !SESSION_ID.matcher(request.sessionId()).matches()) {
       throw new AgentWorktrees.AgentWorktreeException("Invalid sessionId");
     }
-    Path directory = worktrees.ensure(request.agentId(), request.wrapperBranch());
+    Path directory;
+    if (request.standing()) {
+      directory = worktrees.base();
+      try {
+        Files.createDirectories(worktrees.agentDir(request.agentId()));
+      } catch (IOException e) {
+        throw new java.io.UncheckedIOException(e);
+      }
+    } else {
+      directory = worktrees.ensure(request.agentId(), request.wrapperBranch());
+    }
     Agent agent = agents.computeIfAbsent(request.agentId(), Agent::new);
     Optional<JsonObject> stored = readMetadata(request.agentId());
+    agent.standing = request.standing();
     agent.workId = request.workId();
     agent.entityId = request.entityId();
     agent.wrapperBranch = request.wrapperBranch();
@@ -355,6 +400,8 @@ final class AgentRuntime implements AutoCloseable {
     agent.env = request.env() == null ? Map.of() : Map.copyOf(request.env());
     if (request.surface() != null) {
       agent.surface = request.surface();
+    } else if (request.standing()) {
+      agent.surface = AgentSurface.PROJECT_AGENT;
     }
     if (request.mode() != null) {
       agent.mode = request.mode();
@@ -379,7 +426,8 @@ final class AgentRuntime implements AutoCloseable {
     if (request.entity() != null) {
       agent.launch.setEntity(request.entity());
     }
-    if (request.agentConfig() != null
+    if (!request.standing()
+        && request.agentConfig() != null
         && configs != null
         && (agent.harness == null || agent.harness == AgentType.CLAUDE)) {
       agent.configDir = configDir(agent, request).orElse(null);
@@ -526,7 +574,7 @@ final class AgentRuntime implements AutoCloseable {
         new AgentScopedCommands(
             commands,
             agent.directory,
-            () -> harnessEnvironment(agent),
+            () -> harnessEnvironment(agent, worktrees.wrapperName()),
             () -> agent.sessionId,
             () -> agent.harness == null ? null : agent.harness.name(),
             (commandId, command) -> commandAgents.put(commandId, agent.agentId),
@@ -548,16 +596,26 @@ final class AgentRuntime implements AutoCloseable {
   /** The name the harness learns its work item from. Not secret. */
   static final String WORK_ID_VARIABLE = "QITS_WORK_ID";
 
+  /** Standing agent checkout variables for {@code qits worktree} (qits-4213). Not secret. */
+  static final String WORKTREE_CHECKOUT_VARIABLE = "QITS_WORKTREE_CHECKOUT";
+  static final String WORKTREE_WRAPPER_VARIABLE = "QITS_WORKTREE_WRAPPER";
+  static final String LEGACY_AGENTS_WRAPPER_VARIABLE = "QITS_AGENTS_DAEMON_WRAPPER";
+
   /**
    * The agent's {@code env} plus who it is: {@code QITS_AGENT_ID} and {@code QITS_WORK_ID}, so a
-   * CLI run inside the harness can name the agent it speaks for. The daemon's values win over a
-   * host-supplied one of the same name.
+   * CLI run inside the harness can name the agent it speaks for. Standing agents also get {@code
+   * QITS_WORKTREE_CHECKOUT}, {@code QITS_WORKTREE_WRAPPER}, and {@code QITS_AGENTS_DAEMON_WRAPPER}.
    */
-  private static Map<String, String> harnessEnvironment(Agent agent) {
+  private static Map<String, String> harnessEnvironment(Agent agent, String wrapperName) {
     Map<String, String> env = new java.util.HashMap<>(agent.env);
     env.put(AGENT_ID_VARIABLE, agent.agentId);
-    if (agent.workId != null) {
+    if (agent.workId != null && !agent.workId.isBlank()) {
       env.put(WORK_ID_VARIABLE, agent.workId);
+    }
+    if (agent.standing) {
+      env.putIfAbsent(WORKTREE_CHECKOUT_VARIABLE, agent.directory.toString());
+      env.putIfAbsent(WORKTREE_WRAPPER_VARIABLE, wrapperName);
+      env.putIfAbsent(LEGACY_AGENTS_WRAPPER_VARIABLE, wrapperName);
     }
     return env;
   }
@@ -721,6 +779,9 @@ final class AgentRuntime implements AutoCloseable {
    */
   AgentWorktrees.CleanupCheck cleanupCheck(String agentId) {
     requireExists(agentId);
+    if (isStanding(agentId)) {
+      return new AgentWorktrees.CleanupCheck(List.of(), List.of(), List.of(), busy(agentId));
+    }
     AgentWorktrees.CleanupCheck check = worktrees.cleanupCheck(agentId);
     if (configs != null && configs.dirty(agentId)) {
       List<String> dirty = new ArrayList<>(check.dirty());
@@ -765,8 +826,9 @@ final class AgentRuntime implements AutoCloseable {
    */
   synchronized AgentWorktrees.CleanupCheck remove(String agentId, boolean force) {
     requireExists(agentId);
+    boolean standing = isStanding(agentId);
     // Saved first, so a checkout whose memories reach the git host no longer holds the removal up.
-    if (configs != null) {
+    if (!standing && configs != null) {
       configs.sync(agentId);
     }
     if (!force) {
@@ -783,8 +845,12 @@ final class AgentRuntime implements AutoCloseable {
         registry.terminate(running.id());
       }
     }
-    worktrees.remove(agentId);
-    if (configs != null) {
+    if (standing) {
+      worktrees.removeAgentDirOnly(agentId);
+    } else {
+      worktrees.remove(agentId);
+    }
+    if (!standing && configs != null) {
       configs.remove(agentId);
     }
     agents.remove(agentId);
@@ -792,11 +858,11 @@ final class AgentRuntime implements AutoCloseable {
     return null;
   }
 
-  /** Every agent with a worktree here, known to this process or not. */
+  /** Every agent with a worktree (or standing agent record) here, known to this process or not. */
   List<View> list() {
     List<View> out = new ArrayList<>();
     for (String agentId : worktrees.agentIds()) {
-      if (!worktrees.exists(agentId)) {
+      if (!worktrees.exists(agentId) && !standingExists(agentId)) {
         continue;
       }
       out.add(view(agentId));
@@ -809,17 +875,44 @@ final class AgentRuntime implements AutoCloseable {
     Agent agent = agents.get(agentId);
     Optional<JsonObject> stored = readMetadata(agentId);
     Command running = agent == null ? null : running(agent);
+    boolean standing = isStanding(agentId);
     return new View(
         agentId,
         agent != null ? agent.workId : stored.map(m -> m.getString("workId")).orElse(null),
         agent != null
             ? agent.wrapperBranch
             : stored.map(m -> m.getString("wrapperBranch")).orElse(null),
-        worktrees.wrapperDir(agentId),
+        standing ? worktrees.base() : worktrees.wrapperDir(agentId),
         running != null,
         agent == null ? null : agent.commandId,
         agent != null ? agent.sessionId : stored.map(m -> m.getString("sessionId")).orElse(null),
-        worktrees.status(agentId));
+        standing ? List.of() : worktrees.status(agentId));
+  }
+
+  /** The id of an active standing agent hosted in this workspace, if any (qits-4213). */
+  Optional<String> standingAgentId() {
+    for (Agent agent : agents.values()) {
+      if (agent.standing) {
+        return Optional.of(agent.agentId);
+      }
+    }
+    return Optional.empty();
+  }
+
+  /** Whether {@code agentId} is a standing project agent rooted at {@code /workspace/base} (qits-4213). */
+  boolean isStanding(String agentId) {
+    Agent agent = agents.get(agentId);
+    if (agent != null) {
+      return agent.standing;
+    }
+    return standingExists(agentId);
+  }
+
+  private boolean standingExists(String agentId) {
+    if (!AgentWorktrees.validAgentId(agentId)) {
+      return false;
+    }
+    return readMetadata(agentId).map(m -> Boolean.TRUE.equals(m.getBoolean("standing"))).orElse(false);
   }
 
   /**
@@ -959,7 +1052,7 @@ final class AgentRuntime implements AutoCloseable {
   }
 
   private void requireExists(String agentId) {
-    if (!worktrees.exists(agentId)) {
+    if (!worktrees.exists(agentId) && !standingExists(agentId)) {
       throw new UnknownAgentException(agentId);
     }
   }
@@ -986,6 +1079,9 @@ final class AgentRuntime implements AutoCloseable {
             .put("wrapperBranch", agent.wrapperBranch)
             .put("harness", agent.harness == null ? null : agent.harness.name())
             .put("sessionId", agent.sessionId);
+    if (agent.standing) {
+      json.put("standing", true);
+    }
     // Written beside and moved over, so a symbolic link an agent put in its place is replaced,
     // never
     // followed: the daemon writes this file and no other.

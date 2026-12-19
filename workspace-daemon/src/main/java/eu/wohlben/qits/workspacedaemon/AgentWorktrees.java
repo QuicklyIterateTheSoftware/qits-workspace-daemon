@@ -634,12 +634,21 @@ final class AgentWorktrees {
     deleteTree(agentDir(agentId));
   }
 
+  /** Remove only a standing agent's metadata directory, never the shared base clone (qits-4213). */
+  synchronized void removeAgentDirOnly(String agentId) {
+    deleteTree(agentDir(agentId));
+  }
+
   /**
    * A cheap fingerprint of the wrapper worktree's state, for the detection caches: it moves when a
    * file, the index or HEAD does.
    */
   String marker(String agentId) {
-    Path dir = wrapperDir(agentId);
+    return markerFor(wrapperDir(agentId));
+  }
+
+  /** A cheap fingerprint of {@code dir}'s git state, for the detection caches (qits-4213). */
+  String markerFor(Path dir) {
     GitExec.Out status =
         GitExec.git(dir, "--no-optional-locks", "status", "--porcelain=v2", "--branch", "-uall");
     try {

@@ -1899,14 +1899,21 @@ components:
       description: |
         What the host knows about the agent, whole. The credential travels in `env` and nowhere
         else.
-      required: [agentId, workId, wrapperBranch]
+      required: [agentId]
       properties:
         agentId:
           type: string
           description: The agent row's id; names the agent's directory.
+        standing:
+          type: boolean
+          description: |
+            True for a standing project-scoped agent (qits-4213): runs in `/workspace/base`,
+            defaults `surface` to `project.agent`, sets `QITS_WORKTREE_CHECKOUT` and
+            `QITS_WORKTREE_WRAPPER`, and allows omitting `workId` and `wrapperBranch`.
+            Omit for false.
         workId:
           type: string
-          description: The top-level work item (`<project>-<n>`) the agent works on.
+          description: The top-level work item (`<project>-<n>`) the agent works on. Required unless `standing` is true.
         entityId:
           type: string
           description: The entity the session is named for; usually the same as `workId`.
@@ -1915,6 +1922,7 @@ components:
           description: |
             `<prefix>/<workId>`. The wrapper worktree's branch; a submodule branch the agent makes
             is `<wrapperBranch>-<name>`. Must be a valid branch and not the default branch.
+            Required unless `standing` is true.
         harness:
           $ref: "#/components/schemas/AgentType"
           description: Omit to take the resolved default, or on a resume the session's own.
