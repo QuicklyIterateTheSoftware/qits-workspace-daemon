@@ -599,12 +599,11 @@ final class AgentRuntime implements AutoCloseable {
   /** Standing agent checkout variables for {@code qits worktree} (qits-4213). Not secret. */
   static final String WORKTREE_CHECKOUT_VARIABLE = "QITS_WORKTREE_CHECKOUT";
   static final String WORKTREE_WRAPPER_VARIABLE = "QITS_WORKTREE_WRAPPER";
-  static final String LEGACY_AGENTS_WRAPPER_VARIABLE = "QITS_AGENTS_DAEMON_WRAPPER";
 
   /**
    * The agent's {@code env} plus who it is: {@code QITS_AGENT_ID} and {@code QITS_WORK_ID}, so a
    * CLI run inside the harness can name the agent it speaks for. Standing agents also get {@code
-   * QITS_WORKTREE_CHECKOUT}, {@code QITS_WORKTREE_WRAPPER}, and {@code QITS_AGENTS_DAEMON_WRAPPER}.
+   * QITS_WORKTREE_CHECKOUT} and {@code QITS_WORKTREE_WRAPPER}.
    */
   private static Map<String, String> harnessEnvironment(Agent agent, String wrapperName) {
     Map<String, String> env = new java.util.HashMap<>(agent.env);
@@ -615,7 +614,6 @@ final class AgentRuntime implements AutoCloseable {
     if (agent.standing) {
       env.putIfAbsent(WORKTREE_CHECKOUT_VARIABLE, agent.directory.toString());
       env.putIfAbsent(WORKTREE_WRAPPER_VARIABLE, wrapperName);
-      env.putIfAbsent(LEGACY_AGENTS_WRAPPER_VARIABLE, wrapperName);
     }
     return env;
   }
